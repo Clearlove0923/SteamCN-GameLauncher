@@ -22,6 +22,10 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        AdaptiveForm.StackWhenNarrow(CacheOptions, 480);
+        AdaptiveForm.StackWhenNarrow(updateUiPreviewPanel, 470);
+        CacheLimits.SizeChanged += (_, e) =>
+            CacheLimits.Orientation = e.NewSize.Width < 360 ? Orientation.Vertical : Orientation.Horizontal;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -332,7 +336,7 @@ public sealed partial class SettingsPage : Page
         {
             ItemsSource = libraries,
             SelectedIndex = 0,
-            MinWidth = 520
+            Width = Math.Clamp(XamlRoot.Size.Width - 96, 1, 520)
         };
 
         var dialog = new ContentDialog

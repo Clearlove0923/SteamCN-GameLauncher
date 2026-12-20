@@ -135,7 +135,7 @@
             <Border Background="{StaticResource AppearanceCardBackground}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="8" Padding="16">
-                <Grid ColumnSpacing="16">
+                <Grid x:Name="CacheOptions" ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
@@ -148,7 +148,7 @@
                         <TextBlock Text="首页元数据和媒体资源会按游戏缓存在本机；清理缓存不会删除软件设置、游戏配置或已保存的背景历史。"
                                    FontSize="12" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <StackPanel Orientation="Horizontal" Spacing="18">
+                        <StackPanel x:Name="CacheLimits" Orientation="Horizontal" Spacing="18">
                             <NumberBox x:Name="numHomeCacheMegabytes" Header="容量上限（MB）"
                                        Width="170" Minimum="128" Maximum="4096" SmallChange="128"
                                        SpinButtonPlacementMode="Compact"

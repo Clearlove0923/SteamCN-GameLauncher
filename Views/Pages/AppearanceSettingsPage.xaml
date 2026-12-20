@@ -7,6 +7,20 @@
             <TextBlock Text="外观设置" FontSize="28" FontWeight="SemiBold"/>
             <InfoBar x:Name="Status" IsOpen="False" IsClosable="True"/>
             <Border Background="{StaticResource AppearanceCardBackground}" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="8">
+                    <ComboBox x:Name="WindowScaleSelector" Header="启动器窗口大小"
+                              HorizontalAlignment="Stretch" SelectionChanged="WindowScaleSelector_SelectionChanged">
+                        <ComboBoxItem Content="80%" Tag="80"/>
+                        <ComboBoxItem Content="90%" Tag="90"/>
+                        <ComboBoxItem Content="100%（自动推荐）" Tag="100"/>
+                        <ComboBoxItem Content="110%" Tag="110"/>
+                        <ComboBoxItem Content="120%" Tag="120"/>
+                    </ComboBox>
+                    <TextBlock Text="适用于所有页面。窗口会根据当前屏幕的可用空间自动限制大小。"
+                               TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+            <Border Background="{StaticResource AppearanceCardBackground}" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="12">
                     <TextBlock Text="背景应用范围" FontSize="18" FontWeight="SemiBold"/>
                     <ComboBox x:Name="BackgroundScope" Header="背景模式" HorizontalAlignment="Stretch"
@@ -62,7 +76,7 @@
                 <StackPanel Spacing="12">
                     <TextBlock x:Name="BackgroundImageTitle" Text="背景图片" FontSize="18" FontWeight="SemiBold"/>
                     <ToggleSwitch x:Name="BackgroundEnabled" Header="自定义背景" OnContent="已开启" OffContent="已关闭" Toggled="OptionsChanged"/>
-                    <StackPanel Orientation="Horizontal" Spacing="12">
+                    <StackPanel x:Name="ImageActions" Orientation="Horizontal" Spacing="12">
                         <Button x:Name="ImportButton" Content="导入图片" Click="Import_Click" Style="{StaticResource AccentButtonStyle}"/>
                         <Button Content="打开图片文件夹" Click="OpenFolder_Click"/>
                         <Button x:Name="DeleteButton" Content="删除所选图片" Click="Delete_Click"/>

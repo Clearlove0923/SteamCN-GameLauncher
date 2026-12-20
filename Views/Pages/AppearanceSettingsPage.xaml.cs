@@ -34,6 +34,9 @@ public sealed partial class AppearanceSettingsPage : Page
     public AppearanceSettingsPage()
     {
         InitializeComponent();
+        ImageActions.SizeChanged += (_, e) =>
+            ImageActions.Orientation = e.NewSize.Width < 460 ? Orientation.Vertical : Orientation.Horizontal;
+        SelectSavedWindowScale();
         LoadInterfaceOptions();
         _saveTimer.Tick += (_, _) => SaveNow();
         Loaded += async (_, _) =>
@@ -49,6 +52,24 @@ public sealed partial class AppearanceSettingsPage : Page
             ++_galleryRequest;
             if (_saveTimer.IsEnabled) SaveNow();
         };
+    }
+
+    private void SelectSavedWindowScale()
+    {
+        WindowScaleSelector.SelectedItem = WindowScaleSelector.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => item.Tag?.ToString() == _service.Settings.WindowScalePercent.ToString());
+    }
+
+    private void WindowScaleSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_active || WindowScaleSelector.SelectedItem is not ComboBoxItem item ||
+            !int.TryParse(item.Tag?.ToString(), out var percent) ||
+            percent == _service.Settings.WindowScalePercent) return;
+        if (!_service.SetWindowScalePercent(percent))
+        {
+            SelectSavedWindowScale();
+            Report("窗口大小保存失败，已恢复原设置。");
+        }
     }
 
     private void Report(string message, bool error = true)

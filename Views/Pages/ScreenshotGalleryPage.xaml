@@ -8,7 +8,11 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <Grid Padding="28,24" ColumnSpacing="12">
+        <Grid x:Name="GalleryHeader" Padding="28,24" ColumnSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -16,7 +20,7 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel>
+            <StackPanel x:Name="GalleryTitle">
                 <TextBlock Text="截图" FontSize="28" FontWeight="SemiBold"/>
                 <TextBlock Text="浏览和管理截图"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

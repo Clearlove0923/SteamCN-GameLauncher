@@ -6,6 +6,8 @@ using SteamCNGameLauncher.Models;
 using SteamCNGameLauncher.Models.Home;
 using SteamCNGameLauncher.Services;
 using SteamCNGameLauncher.Services.Home;
+using SteamCNGameLauncher.Services.Windowing;
+using Microsoft.UI.Xaml;
 
 namespace SteamCNGameLauncher.Views.Pages;
 
@@ -37,7 +39,7 @@ public sealed partial class LauncherHomePage : Page
         _playTimeTimer.Tick += (_, _) => UpdatePlayTime();
         Loaded += LauncherHomePage_Loaded;
         Unloaded += LauncherHomePage_Unloaded;
-        // 窗口跨显示器或缩放率变化时，保持资讯栏的截图实际像素尺寸不变。
+        // 仅调整布局，不重新请求首页或切换媒体。
         SizeChanged += (_, _) => ApplyLayoutProfile(_activeLayoutProfileId);
 
         _homeContentService = new PreviewHomeContentService();
@@ -74,8 +76,7 @@ public sealed partial class LauncherHomePage : Page
         // 页面只控制内容与播放意图，真正的视频播放器始终归窗口底层所有。
         if (_navigatedAway) return;
         var profile = _appearanceService.Settings.GetEffective(AppearancePageIds.Home);
-        NewsPanel.Visibility = profile.ShowHomeNews && _activeHomeMatch is not null
-            ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        SetNewsAvailable(profile.ShowHomeNews && _activeHomeMatch is not null);
         ShowHomeAnimationItem.IsChecked = profile.ShowHomeAnimation;
         ShowHomeNewsItem.IsChecked = profile.ShowHomeNews;
         _homeBackdrop.Show(_homeBackdropOwner, _currentHomeContent?.Background,
@@ -103,7 +104,7 @@ public sealed partial class LauncherHomePage : Page
             _currentHomeContent = null;
             _forceBlackBackground = true;
             HomeContentPanel.SetContent(null);
-            NewsPanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            SetNewsAvailable(false);
             ApplyHomeAppearance();
         }
     }
@@ -136,7 +137,7 @@ public sealed partial class LauncherHomePage : Page
         _forceBlackBackground = false;
         // 新游戏元数据与解码器准备期间保留旧背景，资讯立即清空，避免旧内容串到新游戏。
         HomeContentPanel.SetContent(null);
-        NewsPanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        SetNewsAvailable(false);
         ApplyLaunchMode(game.HomeLaunchModeId);
         StartGameButton.IsEnabled = true;
         ApplyLayoutProfile(game.HomeLayoutProfileId);
@@ -218,7 +219,7 @@ public sealed partial class LauncherHomePage : Page
         // 残留在未验证游戏的窗口上；切回适配游戏时由 ApplyHomeAppearance 恢复。
         _currentHomeContent = null;
         HomeContentPanel.SetContent(null);
-        NewsPanel.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        SetNewsAvailable(false);
     }
 
     private void HomeContentService_ContentRefreshed(object? sender, HomeContentRefreshedEventArgs e)
@@ -248,48 +249,70 @@ public sealed partial class LauncherHomePage : Page
             _logService.AddLog("[首页显示] 设置保存失败，本次运行仍使用当前选择");
     }
 
+    private bool _newsAvailable;
+    private bool _foldNews;
+
+    private void NewsToggle_Click(object sender, RoutedEventArgs e) => SetNewsAvailable(_newsAvailable);
+
+    private void SetNewsAvailable(bool available)
+    {
+        _newsAvailable = available;
+        if (!available || !_foldNews) NewsToggle.IsChecked = false;
+        NewsToggle.Visibility = available && _foldNews ? Visibility.Visible : Visibility.Collapsed;
+        NewsPanel.Visibility = available && (!_foldNews || NewsToggle.IsChecked == true)
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ApplyLayoutProfile(string? profileId)
     {
         _activeLayoutProfileId = profileId;
-        var profile = _layoutProfiles.Resolve(profileId);
-        var rasterizationScale = XamlRoot?.RasterizationScale ?? 1d;
-        NewsPanel.Width = profile.NewsWidth / rasterizationScale;
-        NewsPanel.Height = profile.NewsHeight / rasterizationScale;
-        NewsPanel.Margin = new Microsoft.UI.Xaml.Thickness(
-            profile.NewsLeft / rasterizationScale, 0, 0, profile.NewsBottom / rasterizationScale);
-        // 控件内部使用截图实际像素排版，再由 Viewbox 整体适配逻辑像素外框。
-        HomeContentPanel.LayoutWidth = profile.NewsWidth;
-        HomeContentPanel.LayoutHeight = profile.NewsHeight;
-        HomeContentPanel.BannerHeight = profile.NewsHeroHeight;
-        LaunchDock.Margin = new Microsoft.UI.Xaml.Thickness(
-            0, 0, profile.LaunchRight / rasterizationScale, profile.LaunchBottom / rasterizationScale);
-        LaunchButtonRow.Spacing = 12 / rasterizationScale;
+        if (XamlRoot is not { } root || root.Size.Width <= 0 || root.Size.Height <= 0 ||
+            ActualWidth <= 0 || ActualHeight <= 0) return;
 
-        PlayTimeButton.Width = profile.StartButtonWidth / rasterizationScale;
-        PlayTimeButton.Height = profile.StartButtonHeight / rasterizationScale;
-        PlayTimeButton.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(
-            profile.StartButtonHeight / 2 / rasterizationScale);
-        PlayTimeButtonBackground.CornerRadius = PlayTimeButton.CornerRadius;
-        PlayTimeButtonContent.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        PlayTimeButtonContent.RenderTransform = CreateDisplayScaleTransform(rasterizationScale);
+        var p = _layoutProfiles.Resolve(profileId);
+        var layout = HomeLayoutMetrics.Calculate(p, root.Size.Width, root.Size.Height,
+            root.RasterizationScale, ActualWidth, ActualHeight);
+        bool compact = layout.Compact;
+        bool iconsOnly = layout.FoldNews;
+        double s = layout.Scale;
+        _foldNews = layout.FoldNews;
+        SetNewsAvailable(_newsAvailable);
 
-        StartGameButton.Width = profile.StartButtonWidth / rasterizationScale;
-        StartGameButton.Height = profile.StartButtonHeight / rasterizationScale;
-        StartGameButton.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(
-            profile.StartButtonHeight / 2 / rasterizationScale);
-        var groupRadius = profile.StartButtonHeight / 2 / rasterizationScale;
-        StartGameButtonBackground.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(
-            groupRadius, 0, 0, groupRadius);
-        LaunchButtonGroupBackground.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(groupRadius);
-        StartGameButtonContent.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        StartGameButtonContent.RenderTransform = CreateDisplayScaleTransform(rasterizationScale);
+        NewsPanel.Width = layout.NewsWidth;
+        NewsPanel.Height = layout.NewsHeight;
+        NewsPanel.Margin = new Thickness(layout.NewsLeft, 0, 0, layout.NewsBottom);
+        // 常规布局保留原有 Viewbox 设计画布。紧凑时直接按 DIP 排版，留出可滚动的新闻区。
+        HomeContentPanel.LayoutWidth = compact ? layout.NewsWidth : p.NewsWidth;
+        HomeContentPanel.LayoutHeight = compact ? layout.NewsHeight : p.NewsHeight;
+        HomeContentPanel.BannerHeight = compact
+            ? Math.Max(0, Math.Min(layout.NewsWidth * p.NewsHeroHeight / p.NewsWidth, layout.NewsHeight - 126))
+            : p.NewsHeroHeight;
 
-        LaunchMenuButton.Width = profile.LaunchMenuButtonWidth / rasterizationScale;
-        LaunchMenuButton.Height = profile.StartButtonHeight / rasterizationScale;
-        LaunchMenuButton.CornerRadius = new Microsoft.UI.Xaml.CornerRadius(
-            profile.StartButtonHeight / 2 / rasterizationScale);
-        LaunchMenuIcon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        LaunchMenuIcon.RenderTransform = CreateDisplayScaleTransform(rasterizationScale);
+        LaunchDock.Margin = new Thickness(0, 0, layout.LaunchRight, layout.LaunchBottom);
+        LaunchDock.Spacing = compact ? 8 : 12;
+        LaunchButtonRow.Spacing = compact ? 0 : 12 * s;
+        PlayTimeButton.Width = iconsOnly ? 44 : compact ? 100 : p.StartButtonWidth * s;
+        StartGameButton.Width = iconsOnly ? 108 : compact ? 144 : p.StartButtonWidth * s;
+        LaunchMenuButton.Width = compact ? 48 : p.LaunchMenuButtonWidth * s;
+        double height = compact ? 44 : p.StartButtonHeight * s;
+        PlayTimeButton.Height = StartGameButton.Height = LaunchMenuButton.Height = height;
+        double radius = height / 2;
+        PlayTimeButton.CornerRadius = PlayTimeButtonBackground.CornerRadius =
+            LaunchButtonGroupBackground.CornerRadius = new CornerRadius(radius);
+        StartGameButton.CornerRadius = StartGameButtonBackground.CornerRadius =
+            new CornerRadius(radius, 0, 0, radius);
+        LaunchMenuButton.CornerRadius = new CornerRadius(0, radius, radius, 0);
+
+        PlayTimeIconBox.Visibility = !compact || iconsOnly ? Visibility.Visible : Visibility.Collapsed;
+        PlayTimeText.Visibility = iconsOnly ? Visibility.Collapsed : Visibility.Visible;
+        StartGameIconBox.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        PlayTimeText.FontSize = StartGameText.FontSize = compact ? 15 : 22;
+        LaunchMenuIcon.FontSize = compact ? 20 : 26;
+        foreach (var element in new FrameworkElement[] { PlayTimeButtonContent, StartGameButtonContent, LaunchMenuIcon })
+        {
+            element.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            element.RenderTransform = compact ? null : new ScaleTransform { ScaleX = s, ScaleY = s };
+        }
     }
 
     private void LaunchModeMenuItem_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
@@ -421,12 +444,6 @@ public sealed partial class LauncherHomePage : Page
         };
         await dialog.ShowAsync();
     }
-
-    private static ScaleTransform CreateDisplayScaleTransform(double rasterizationScale) => new()
-    {
-        ScaleX = 1 / rasterizationScale,
-        ScaleY = 1 / rasterizationScale
-    };
 
     private static SolidColorBrush CreateBrush(byte alpha, byte red, byte green, byte blue) =>
         new(Windows.UI.Color.FromArgb(alpha, red, green, blue));

@@ -379,6 +379,7 @@ docs/
 # Track the maintained C#/Python integration documents.
 !docs/
 docs/*
+!docs/ADAPTIVE_WINDOW_PLAN.md
 !docs/HOMEPAGE_CONTENT_ARCHITECTURE.md
 !docs/HOYOPLAY_PROVIDER.md
 !docs/KURO_PROVIDER.md

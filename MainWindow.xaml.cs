@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Windowing;
-using Windows.Graphics;
 using Windows.UI;
 using SteamCNGameLauncher.Models;
 using SteamCNGameLauncher.Services;
@@ -57,11 +56,6 @@ public sealed partial class MainWindow : Window
         LogService.Instance.AttachDispatcher(
             () => DispatcherQueue.HasThreadAccess,
             update => DispatcherQueue.TryEnqueue(() => update()));
-        NavView.CompactPaneLength = LauncherDimensions.SidebarWidth;
-        SidebarBackdrop.Width = LauncherDimensions.SidebarWidth;
-        // 与侧栏重叠一个逻辑像素，鼠标横向移动时不会经过无命中间隙。
-        GameLibraryOverlay.Margin = new Thickness(LauncherDimensions.SidebarWidth - 1, 12, 0, 0);
-        TitleDragRegion.Margin = new Thickness(LauncherDimensions.SidebarWidth, 0, 150, 0);
         InitializeAppearance();
         _gameLibraryCloseTimer.Tick += (_, _) =>
         {
@@ -73,7 +67,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDragRegion);
 
-        ConfigureFixedWindow();
+        ConfigureLauncherWindow();
 
         ((FrameworkElement)Content).ActualThemeChanged += (_, _) => ApplyTitleBarColors();
 
@@ -148,7 +142,7 @@ public sealed partial class MainWindow : Window
 
     // ── 窗口配置 ──────────────────────────────────────────────────────────────
 
-    private void ConfigureFixedWindow()
+    private void ConfigureLauncherWindow()
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
@@ -177,14 +171,13 @@ public sealed partial class MainWindow : Window
             _appWindow.SetIcon(iconPath);
         }
 
-        _appWindow.Resize(new SizeInt32(LauncherDimensions.WindowWidth, LauncherDimensions.WindowHeight));
-
         if (_appWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsResizable = false;
             presenter.IsMaximizable = false;
         }
 
+        InitializeWindowSizing(hwnd, _appWindow);
         ApplyTitleBarColors();
     }
 

@@ -97,7 +97,13 @@
                 CornerRadius="0,12,12,0" Visibility="Collapsed"
                 PointerEntered="GameLibraryOverlay_PointerEntered"
                 PointerExited="GameLibraryOverlay_PointerExited">
-            <StackPanel Orientation="Horizontal" Spacing="14">
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="GameLibraryItems">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -124,14 +130,15 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Button x:Name="OpenGameConfigurationButton" Width="58" Height="58"
+                </ScrollViewer>
+                <Button x:Name="OpenGameConfigurationButton" Grid.Column="1" Width="58" Height="58"
                         Padding="0" Background="#554F4F4F" BorderThickness="0"
                         CornerRadius="12" Click="OpenGameConfigurationButton_Click"
                         ToolTipService.ToolTip="添加游戏"
                         AutomationProperties.Name="添加游戏">
                     <FontIcon Glyph="&#xE710;" FontSize="26" Foreground="White"/>
                 </Button>
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- 无可见标题栏：仅保留透明拖动区域和系统右上角窗口按钮。 -->

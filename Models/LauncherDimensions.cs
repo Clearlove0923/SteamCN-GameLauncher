@@ -1,6 +1,6 @@
 namespace SteamCNGameLauncher.Models;
 
-/// <summary>固定启动器画布尺寸，窗口、侧栏和背景裁切共同使用。</summary>
+/// <summary>首页与背景裁切的设计基准。实际外窗尺寸由 LauncherWindowPolicy 计算。</summary>
 public static class LauncherDimensions
 {
     public const int WindowWidth = 1920;

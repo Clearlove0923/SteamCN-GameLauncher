@@ -28,10 +28,30 @@ public sealed partial class ScreenshotGalleryPage : Page
     public ScreenshotGalleryPage()
     {
         InitializeComponent();
+        GalleryHeader.SizeChanged += (_, e) => LayoutGalleryHeader(e.NewSize.Width);
         _groupedScreenshots.Source = _groups;
         ScreenshotGrid.ItemsSource = _groupedScreenshots.View;
         Unloaded += (_, _) => CancelLoading();
         _loadingSelectors = false;
+    }
+
+    private void LayoutGalleryHeader(double width)
+    {
+        bool narrow = width < 900;
+        GalleryTitle.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        GalleryHeader.Padding = narrow ? new Thickness(12, 48, 12, 8) : new Thickness(28, 24, 28, 24);
+        GalleryHeader.RowSpacing = narrow ? 6 : 0;
+        double half = Math.Max(1, (width - 36) / 2);
+        GameSelector.MinWidth = narrow ? 0 : 220;
+        GameSelector.MaxWidth = narrow ? half : Math.Max(220, width - 680);
+        DateJumpPicker.Width = narrow ? Math.Min(170, half) : 170;
+        SortSelector.Width = narrow ? Math.Min(150, half) : 150;
+        Grid.SetColumn(DateJumpPicker, narrow ? 0 : 1);
+        Grid.SetColumn(GameSelector, narrow ? 1 : 2);
+        Grid.SetColumn(SortSelector, narrow ? 0 : 3);
+        Grid.SetColumn(ChooseFolderButton, narrow ? 1 : 4);
+        Grid.SetRow(SortSelector, narrow ? 1 : 0);
+        Grid.SetRow(ChooseFolderButton, narrow ? 1 : 0);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)

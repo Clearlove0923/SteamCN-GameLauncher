@@ -17,6 +17,7 @@ public static class AppearancePageIds
 /// <summary>全局外观状态；图片效果和裁切参数按图库文件名分别保存。</summary>
 public sealed class AppearanceSettings : AppearanceProfile
 {
+    public int WindowScalePercent { get; set; } = 100;
     public bool UsePerPageSettings { get; set; }
     public bool PerPageSettingsInitialized { get; set; }
     public Dictionary<string, AppearanceProfile> Pages { get; set; } = new();

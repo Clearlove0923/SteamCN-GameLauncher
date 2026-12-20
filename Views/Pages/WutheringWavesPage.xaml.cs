@@ -396,7 +396,7 @@ public sealed partial class WutheringWavesPage : Page
                 {
                     ItemsSource = paths,
                     SelectedIndex = 0,
-                    MinWidth = 520
+                    Width = Math.Clamp(XamlRoot.Size.Width - 96, 1, 520)
                 };
                 var dialog = new ContentDialog
                 {

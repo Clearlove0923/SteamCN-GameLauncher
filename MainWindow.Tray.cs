@@ -53,6 +53,7 @@ public sealed partial class MainWindow
 
         if (_exitFromTray || _appWindow is null) return;
         if (_appWindow.Presenter is OverlappedPresenter presenter) presenter.Restore();
+        ApplyWindowBounds();
         _appWindow.Show();
         Activate();
         ResumeHomeMediaFromTray();

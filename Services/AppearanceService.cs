@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using SteamCNGameLauncher.Models;
+using SteamCNGameLauncher.Services.Windowing;
 
 namespace SteamCNGameLauncher.Services;
 
@@ -15,12 +16,30 @@ public sealed class AppearanceService
     public string? SidebarPreviewPageId { get; private set; }
     public AppearanceProfile CurrentProfile => Settings.GetEffective(ActivePageId);
     public event Action? Changed;
+    public event Action? WindowScaleChanged;
     private readonly SettingsService _settingsService = new();
 
     private AppearanceService()
     {
         Settings = _settingsService.Load().Appearance ?? new();
         Settings.Normalize();
+        Settings.WindowScalePercent = LauncherWindowPolicy.NormalizePercent(Settings.WindowScalePercent);
+    }
+
+    public bool SetWindowScalePercent(int percent)
+    {
+        int previous = Settings.WindowScalePercent;
+        percent = LauncherWindowPolicy.NormalizePercent(percent);
+        if (previous == percent) return true;
+        Settings.WindowScalePercent = percent;
+        if (!Save())
+        {
+            Settings.WindowScalePercent = previous;
+            return false;
+        }
+        // 调整窗口不触发背景预览和媒体更新。
+        WindowScaleChanged?.Invoke();
+        return true;
     }
 
     public void Preview() => Changed?.Invoke();

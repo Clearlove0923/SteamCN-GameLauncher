@@ -36,6 +36,10 @@ public sealed partial class CustomManifestPage : Page
     public CustomManifestPage()
     {
         InitializeComponent();
+        AdaptiveForm.StackWhenNarrow(PresetActions, 420);
+        AdaptiveForm.StackWhenNarrow(ConfigActions, 510);
+        SteamLinks.SizeChanged += (_, e) =>
+            SteamLinks.Orientation = e.NewSize.Width < 340 ? Orientation.Vertical : Orientation.Horizontal;
         InitializeGameInfoLookup();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;

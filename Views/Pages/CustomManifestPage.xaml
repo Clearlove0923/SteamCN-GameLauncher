@@ -36,7 +36,7 @@
                               HorizontalAlignment="Stretch"
                               DisplayMemberPath="Name"
                               SelectionChanged="Preset_SelectionChanged"/>
-                    <Grid ColumnSpacing="8">
+                    <Grid x:Name="PresetActions" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
@@ -63,7 +63,7 @@
                         </Button>
                     </Grid>
                     <!-- 常用配置操作并排放置，避免用户在页面上下寻找保存入口。 -->
-                    <Grid ColumnSpacing="8">
+                    <Grid x:Name="ConfigActions" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="*"/>
@@ -167,7 +167,7 @@
                                    TextWrapping="Wrap" FontSize="12"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel x:Name="SteamLinks" Orientation="Horizontal" Spacing="8">
                         <HyperlinkButton x:Name="lnkGameConfig" Content="SteamDB 启动配置" IsEnabled="False"/>
                         <HyperlinkButton x:Name="lnkGameDepots" Content="SteamDB Depot 信息" IsEnabled="False"/>
                     </StackPanel>
