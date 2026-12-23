@@ -250,7 +250,7 @@ public sealed partial class ConfigUpdatePage : Page
         var dialog = new ContentDialog
         {
             Title = anyConfig ? "一键更新全部" : "同步预设记录",
-            Content = $"{lead}\n\n{list}\n\n更新完成后请完全重启 Steam。",
+            Content = $"{lead}\n\n{list}{(anyConfig ? "\n\n更新完成后请完全重启 Steam。" : "")}",
             PrimaryButtonText = "全部更新",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
@@ -275,6 +275,7 @@ public sealed partial class ConfigUpdatePage : Page
         UpdateButtons();
 
         var succeeded = 0;
+        var anyConfigChanged = false;
         var failures = new List<string>();
         try
         {
@@ -302,6 +303,7 @@ public sealed partial class ConfigUpdatePage : Page
                 try
                 {
                     var outcome = await _updateService.ApplyAsync(preset, settings, work.Cts.Token);
+                    if (outcome.Changed) anyConfigChanged = true;
                     row.MarkUpdated(outcome);
                     succeeded++;
                     Log($"[配置更新][完成] {row.Name}（AppID {row.AppIdText}）已更新到 BuildID {outcome.BuildId}，"
@@ -342,7 +344,10 @@ public sealed partial class ConfigUpdatePage : Page
         if (failures.Count == 0)
         {
             if (succeeded > 0)
-                ShowStatus("更新完成", $"已更新 {succeeded} 个游戏的配置。请完全重启 Steam 使新配置生效。", InfoBarSeverity.Success);
+                ShowStatus("更新完成", anyConfigChanged
+                    ? $"已更新 {succeeded} 个游戏的配置。请完全重启 Steam 使新配置生效。"
+                    : $"已同步 {succeeded} 个游戏的预设记录（ACF 内容原本已是最新），无需重启 Steam。",
+                    InfoBarSeverity.Success);
         }
         else
         {
@@ -666,7 +671,9 @@ public sealed partial class ConfigUpdatePage : Page
         {
             _updatingRow = false;
             _error = null;
-            _note = $"已更新到 BuildID {outcome.BuildId}，请完全重启 Steam 使新配置生效";
+            _note = outcome.Changed
+                ? $"已更新到 BuildID {outcome.BuildId}，请完全重启 Steam 使新配置生效"
+                : $"已同步预设记录（BuildID {outcome.BuildId}），ACF 内容原本已是最新，无需重启 Steam";
             _result = new ConfigUpdateCheckResult(PresetId, Name, AppIdText, ConfigUpdateState.UpToDate,
                 Array.Empty<string>(), outcome.BuildId, outcome.Source, outcome.BuildId, Array.Empty<string>());
             NotifyAll();

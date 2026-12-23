@@ -48,6 +48,9 @@ public sealed record ConfigUpdateCheckProgress(int Completed, int Total, ConfigU
 /// </summary>
 public sealed class ConfigUpdateCheckService
 {
+    /// <summary>同时查询的游戏数上限（与 BuildID 管理器一致）；Steam 查询每个都要建会话，串行太慢。</summary>
+    public const int DefaultConcurrency = 4;
+
     private readonly ISteamAppInfoService _appInfoService;
 
     public ConfigUpdateCheckService(ISteamAppInfoService? appInfoService = null)
@@ -58,14 +61,28 @@ public sealed class ConfigUpdateCheckService
         IProgress<ConfigUpdateCheckProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(presets);
-        var results = new List<ConfigUpdateCheckResult>(presets.Count);
-        for (var i = 0; i < presets.Count; i++)
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = new ConfigUpdateCheckResult[presets.Count];
+        var completed = 0;
+        using var gate = new SemaphoreSlim(DefaultConcurrency);
+        var tasks = presets.Select(async (preset, index) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = await CheckAsync(presets[i], settings, cancellationToken).ConfigureAwait(false);
-            results.Add(result);
-            progress?.Report(new ConfigUpdateCheckProgress(i + 1, presets.Count, result));
-        }
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var result = await CheckAsync(preset, settings, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                results[index] = result;
+                // 结果按原顺序写回；进度按完成先后上报，页面逐行刷新。
+                progress?.Report(new ConfigUpdateCheckProgress(
+                    Interlocked.Increment(ref completed), presets.Count, result));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToList();
+        await Task.WhenAll(tasks).ConfigureAwait(false);
         return results;
     }
 

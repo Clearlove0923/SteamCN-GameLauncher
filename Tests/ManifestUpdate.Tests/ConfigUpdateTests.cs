@@ -190,15 +190,19 @@ internal static class ConfigUpdateTests
 
             var reported = new List<ConfigUpdateCheckProgress>();
             var results = await checkService.CheckAllAsync(new[] { TargetPreset(), stalePreset }, settings,
-                new SyncProgress<ConfigUpdateCheckProgress>(reported.Add));
+                new SyncProgress<ConfigUpdateCheckProgress>(update => { lock (reported) reported.Add(update); }));
+            int[] completedCounts;
+            lock (reported)
+                completedCounts = reported.Select(update => update.Completed).OrderBy(count => count).ToArray();
             check(results.Count == 2
                 && results[0].State == ConfigUpdateState.UpdateAvailable
                 && !results[0].HasPresetDrift
                 && results[1].State == ConfigUpdateState.UpdateAvailable
                 && results[1].Reasons.All(text => !text.StartsWith("预设"))
                 && results[1].PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
-                && reported.Count == 2 && reported[1].Completed == 2 && reported[1].Total == 2
-                && reported[1].Result?.PresetId == stalePreset.Id,
+                && reported.Count == 2 && completedCounts.SequenceEqual(new[] { 1, 2 })
+                && reported.All(update => update.Total == 2 && update.Result != null)
+                && reported.Any(update => update.Result?.PresetId == stalePreset.Id),
                 "check-all reports progress and per-preset results in order");
 
             try

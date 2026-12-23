@@ -21,7 +21,7 @@
 
 ## 配置更新页
 
-左侧导航「配置更新」单独成页，列出所有已保存的自定义预设（不含内置预设）。进入页面自动检测，也可点击「检测配置更新」重新检测。检测只读：不写入 ACF、不创建占位 EXE、不生成备份，只读取各预设对应 `appmanifest_<AppID>.acf`、检查占位 EXE 是否存在，并复用一键更新的 `SteamUpdateInfoResolver` 与 `SteamAutomaticUpdatePlan` 候选决策（包含适用的 Depot 与可执行文件选择规则）。
+左侧导航「配置更新」单独成页，列出所有已保存的自定义预设（不含内置预设）。进入页面自动检测，也可点击「检测配置更新」重新检测；批量检测最多同时查询 4 个游戏，结果按列表顺序回填、完成一个刷新一行。检测只读：不写入 ACF、不创建占位 EXE、不生成备份，只读取各预设对应 `appmanifest_<AppID>.acf`、检查占位 EXE 是否存在，并复用一键更新的 `SteamUpdateInfoResolver` 与 `SteamAutomaticUpdatePlan` 候选决策（包含适用的 Depot 与可执行文件选择规则）。
 
 每行显示以下状态之一（状态以磁盘上的 ACF 与占位 EXE 为准；「当前 BuildID」列显示 ACF 中的实际 BuildID）：
 
@@ -30,6 +30,6 @@
 3. 无法确认：未填写 Steam 路径或 SteamLibrary 路径、缺少配置文件、ACF 的 AppID 不匹配、现有 BuildID 比最新信息还新、目标 BuildID 冲突，或版本信息解析失败（例如网络不可用）。
 4. 不适用：预设不是 Steam 国服模式，或 AppID 无效。
 
-保存在 SteamCN 助手中的预设字段（一键更新会回写的 BuildID、Depot 清单、Steam 占位文件名、显示名称、安装目录名）也会与最新信息比较，但只作为「预设记录落后」单独提示，不影响 Steam 配置是否已是最新的判定；此时行内仍可点击「更新」，只同步预设记录，ACF 内容一致时不重写。
+保存在 SteamCN 助手中的预设字段（一键更新会回写的 BuildID、Depot 清单、Steam 占位文件名、显示名称、安装目录名）也会与最新信息比较，但只作为「预设记录落后」单独提示，不影响 Steam 配置是否已是最新的判定；此时行内仍可点击「更新」，只同步预设记录，ACF 内容一致时不重写，也不提示重启 Steam。
 
 单行「更新」与「一键更新全部」（带确认对话框）调用 `SteamConfigUpdateService`，与「游戏配置」页的一键更新共用写入前版本冲突校验（`SteamManifestUpdateGuard.EnsureWritableAsync`）、ACF 生成（`AcfContentBuilder`）、占位 EXE 创建、覆盖前备份与滚动清理（`ManifestFileService.WriteWithBackupAsync`）及预设回写；任一阶段失败都会停止且不修改原配置文件。更新完成后沿用原有提示，需要完全重启 Steam 使新配置生效。
