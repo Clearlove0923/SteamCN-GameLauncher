@@ -122,8 +122,10 @@ public sealed partial class ConfigUpdatePage : Page
 
         var updatable = _rows.Count(row => row.Result?.State == ConfigUpdateState.UpdateAvailable);
         var upToDate = _rows.Count(row => row.Result?.State == ConfigUpdateState.UpToDate);
+        var presetDrift = _rows.Count(row => row.Result?.State == ConfigUpdateState.UpToDate && row.Result.HasPresetDrift);
         var unconfirmed = _rows.Count(row => row.Result?.State == ConfigUpdateState.Unconfirmed);
         SummaryText.Text = $"已检测 {checkedCount}/{total}：{updatable} 可更新 · {upToDate} 已是最新"
+            + (presetDrift > 0 ? $"（其中 {presetDrift} 个预设记录落后）" : "")
             + (unconfirmed > 0 ? $" · {unconfirmed} 无法确认" : "");
     }
 
@@ -196,6 +198,7 @@ public sealed partial class ConfigUpdatePage : Page
     {
         var updatable = results.Count(result => result.State == ConfigUpdateState.UpdateAvailable);
         var upToDate = results.Count(result => result.State == ConfigUpdateState.UpToDate);
+        var presetDrift = results.Count(result => result.State == ConfigUpdateState.UpToDate && result.HasPresetDrift);
         var unconfirmed = results.Count(result => result.State == ConfigUpdateState.Unconfirmed);
         var notApplicable = results.Count(result => result.State == ConfigUpdateState.NotApplicable);
 
@@ -205,10 +208,14 @@ public sealed partial class ConfigUpdatePage : Page
             $"{updatable} 个可更新",
             $"{upToDate} 个已是最新",
         };
+        if (presetDrift > 0) parts.Add($"{presetDrift} 个预设记录落后");
         if (unconfirmed > 0) parts.Add($"{unconfirmed} 个无法确认");
         if (notApplicable > 0) parts.Add($"{notApplicable} 个不适用");
         var message = string.Join("，", parts) + "。";
-        if (updatable > 0) message += "可点击行内「更新」或右上角「一键更新全部」写入配置，更新后请完全重启 Steam。";
+        if (updatable > 0)
+            message += "可点击行内「更新」或右上角「一键更新全部」写入配置，更新后请完全重启 Steam。";
+        else if (presetDrift > 0)
+            message += "Steam 配置文件均已是最新，可点击行内「更新」同步已保存的预设记录。";
 
         var severity = updatable > 0
             ? InfoBarSeverity.Informational
@@ -228,17 +235,22 @@ public sealed partial class ConfigUpdatePage : Page
         var targets = _rows.Where(row => row.CanUpdate).ToList();
         if (targets.Count == 0 || IsBusy || XamlRoot == null) return;
 
+        var anyConfig = targets.Any(row => row.Result?.NeedsConfigUpdate == true);
         var list = string.Join("\n", targets.Select(row =>
         {
             var latest = row.Result?.LatestBuildId;
-            return string.IsNullOrWhiteSpace(latest)
-                ? $"• {row.Name}（AppID {row.AppIdText}）"
-                : $"• {row.Name}（AppID {row.AppIdText}） → BuildID {latest}";
+            var suffix = row.Result?.NeedsConfigUpdate == true && !string.IsNullOrWhiteSpace(latest)
+                ? $" → BuildID {latest}"
+                : "（仅同步预设记录）";
+            return $"• {row.Name}（AppID {row.AppIdText}）{suffix}";
         }));
+        var lead = anyConfig
+            ? $"将更新以下 {targets.Count} 个游戏的 Steam 配置文件（写入前会自动备份原 ACF）："
+            : $"以下 {targets.Count} 个游戏的 Steam 配置文件均已是最新，将只同步 SteamCN 助手中保存的预设记录（ACF 内容一致时不会重写）：";
         var dialog = new ContentDialog
         {
-            Title = "一键更新全部",
-            Content = $"将更新以下 {targets.Count} 个游戏的 Steam 配置文件（写入前会自动备份原 ACF）：\n\n{list}\n\n更新完成后请完全重启 Steam。",
+            Title = anyConfig ? "一键更新全部" : "同步预设记录",
+            Content = $"{lead}\n\n{list}\n\n更新完成后请完全重启 Steam。",
             PrimaryButtonText = "全部更新",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
@@ -388,9 +400,29 @@ public sealed partial class ConfigUpdatePage : Page
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = "本机 ACF、占位 EXE 和已保存预设均与最新版本一致，无需更新。",
+                    Text = "本机 Steam 配置文件（ACF）与占位 EXE 均与最新版本一致，无需更新。",
                     TextWrapping = TextWrapping.Wrap,
                 });
+            }
+
+            if (result.HasPresetDrift)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "保存的预设记录落后（仅影响 SteamCN 助手，不影响 Steam）：",
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                foreach (var reason in result.PresetSyncReasons)
+                    panel.Children.Add(new TextBlock { Text = "• " + reason, TextWrapping = TextWrapping.Wrap });
+                if (result.State == ConfigUpdateState.UpToDate)
+                {
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = "点击「更新」只会同步预设记录，ACF 内容一致时不会重写。",
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(result.Source))
@@ -451,7 +483,6 @@ public sealed partial class ConfigUpdatePage : Page
                 ? (string.IsNullOrWhiteSpace(preset.AppId) ? "未命名游戏" : preset.AppId.Trim())
                 : preset.Name.Trim();
             AppIdText = string.IsNullOrWhiteSpace(preset.AppId) ? "—" : preset.AppId.Trim();
-            CurrentBuildId = string.IsNullOrWhiteSpace(preset.BuildId) ? "" : preset.BuildId.Trim();
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -460,16 +491,23 @@ public sealed partial class ConfigUpdatePage : Page
         public string PresetId { get; }
         public string Name { get; }
         public string AppIdText { get; }
-        public string CurrentBuildId { get; }
         public ConfigUpdateCheckResult? Result => _result;
         public string? Error => _error;
 
-        public bool CanUpdate => _result?.State == ConfigUpdateState.UpdateAvailable
+        public bool CanUpdate => _result?.CanUpdate == true
             && !_pageBusy && !_checkingRow && !_updatingRow;
 
         public bool HasDetails => _result != null || !string.IsNullOrWhiteSpace(_error);
 
-        public string CurrentBuildIdText => CurrentBuildId.Length == 0 ? "—" : CurrentBuildId;
+        /// <summary>显示磁盘上现有 ACF 的 BuildID（检测完成前显示占位符）。</summary>
+        public string CurrentBuildIdText
+        {
+            get
+            {
+                var local = _result?.LocalBuildId;
+                return string.IsNullOrWhiteSpace(local) ? "—" : local!.Trim();
+            }
+        }
 
         public string LatestBuildIdText =>
             string.IsNullOrWhiteSpace(_result?.LatestBuildId) ? "—" : _result!.LatestBuildId!.Trim();
@@ -533,15 +571,26 @@ public sealed partial class ConfigUpdatePage : Page
                 if (!string.IsNullOrWhiteSpace(_error)) return "上次更新失败：" + FirstLine(_error!);
                 if (_result == null) return "尚未检测，点击「检测配置更新」";
                 if (_result.State == ConfigUpdateState.UpToDate)
-                    return !string.IsNullOrWhiteSpace(_note) ? _note! : "本机配置与已保存预设均与最新版本一致";
+                {
+                    if (!string.IsNullOrWhiteSpace(_note)) return _note!;
+                    if (_result.HasPresetDrift)
+                    {
+                        var drift = _result.PresetSyncReasons;
+                        return drift.Count == 1
+                            ? "配置文件已是最新；预设记录落后：" + drift[0]
+                            : $"配置文件已是最新；预设记录落后：{drift[0]} 等 {drift.Count} 项";
+                    }
+                    return "本机配置与已保存预设均与最新版本一致";
+                }
                 if (!string.IsNullOrWhiteSpace(_note)) return _note!;
                 var reasons = _result.Reasons;
-                return reasons.Count switch
+                var summary = reasons.Count switch
                 {
                     0 => "",
                     1 => reasons[0],
                     _ => reasons[0] + $" 等 {reasons.Count} 项",
                 };
+                return _result.HasPresetDrift ? summary + "；另有预设记录待同步" : summary;
             }
         }
 
@@ -555,6 +604,7 @@ public sealed partial class ConfigUpdatePage : Page
                 {
                     lines.Add("状态：" + StatusText);
                     foreach (var reason in _result.Reasons) lines.Add("• " + reason);
+                    foreach (var reason in _result.PresetSyncReasons) lines.Add("• （预设记录）" + reason);
                     if (!string.IsNullOrWhiteSpace(_result.Source)) lines.Add("信息来源：" + _result.Source);
                 }
                 else if (!_checkingRow && !_updatingRow)
@@ -618,7 +668,7 @@ public sealed partial class ConfigUpdatePage : Page
             _error = null;
             _note = $"已更新到 BuildID {outcome.BuildId}，请完全重启 Steam 使新配置生效";
             _result = new ConfigUpdateCheckResult(PresetId, Name, AppIdText, ConfigUpdateState.UpToDate,
-                Array.Empty<string>(), outcome.BuildId, outcome.Source);
+                Array.Empty<string>(), outcome.BuildId, outcome.Source, outcome.BuildId, Array.Empty<string>());
             NotifyAll();
         }
 
@@ -640,8 +690,8 @@ public sealed partial class ConfigUpdatePage : Page
             foreach (var name in new[]
             {
                 nameof(Result), nameof(StatusText), nameof(StatusGlyph), nameof(StatusBrush),
-                nameof(Subtitle), nameof(ToolTip), nameof(LatestBuildIdText), nameof(UpdateButtonText),
-                nameof(CanUpdate), nameof(HasDetails),
+                nameof(Subtitle), nameof(ToolTip), nameof(CurrentBuildIdText), nameof(LatestBuildIdText),
+                nameof(UpdateButtonText), nameof(CanUpdate), nameof(HasDetails),
             })
                 OnPropertyChanged(name);
         }

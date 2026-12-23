@@ -9,11 +9,11 @@
 3. 推送提交：`feat: 新增配置更新页，支持一键检测并更新全部 Steam 配置`
 4. 实现内容：
    1. 左侧导航新增独立页面「配置更新」，列出全部已保存的自定义预设，进入页面自动检测，支持手动重新检测、单行更新、单行详情与一键更新全部。
-   2. 检测为只读操作，复用一键更新的版本解析与候选决策，比对现有 `appmanifest_*.acf`（BuildID、TargetBuildID、StateFlags、下载残留、Depot Manifest）、占位 EXE 以及预设中会被一键更新回写的字段，给出「已是最新／可更新／无法确认／不适用」及具体原因。
+   2. 检测为只读操作，复用一键更新的版本解析与候选决策，比对现有 `appmanifest_*.acf`（BuildID、TargetBuildID、StateFlags、下载残留、Depot Manifest）、占位 EXE 以及预设中会被一键更新回写的字段，给出「已是最新／可更新／无法确认／不适用」及具体原因。状态以磁盘 ACF 与占位 EXE 为准，「当前 BuildID」显示 ACF 实际值；预设字段落后只作为「预设记录落后」单独提示，不影响「已是最新」判定，仍可点击更新同步预设。
    3. 更新复用「游戏配置」页的写入前版本冲突校验、ACF 生成、占位 EXE 创建、覆盖前备份与预设回写流程；从一键更新中抽出 `SteamAutomaticUpdatePlan` 共享候选决策，并在 `SteamManifestUpdateGuard` 新增只读的 ACF 快照读取。
    4. 外观设置新增「配置更新」页面选项，同步更新 `docs/STEAM_MANIFEST_UPDATE.md`、`README.md` 与测试说明。
 5. 验证结果：
-   1. `ManifestUpdate.Tests` 77 项检查全部通过（原有 34 项 + 新增 43 项配置更新检查）。
+   1. `ManifestUpdate.Tests` 79 项检查全部通过（原有 34 项 + 新增 45 项配置更新检查）。
    2. x64 Debug 主程序构建成功，0 错误、0 警告（在构建副本中跳过内嵌 Python 运行时复制，NuGet 使用华为镜像与本地缓存还原）。
 6. 当前限制：尚未在真实 Steam 环境下实机验证页面交互与真实配置写入；未修改版本号、未创建 tag 或发布 Release。
 

@@ -3,14 +3,14 @@ using SteamCNGameLauncher.Models;
 
 namespace SteamCNGameLauncher.Services;
 
-/// <summary>配置更新检测结果状态。</summary>
+/// <summary>配置更新检测结果状态（以磁盘上的 ACF 与占位 EXE 为准）。</summary>
 public enum ConfigUpdateState
 {
     /// <summary>启动方式不生成 Steam 配置，或未填写有效 AppID。</summary>
     NotApplicable,
-    /// <summary>本地 ACF、已保存预设与最新 public 分支信息一致。</summary>
+    /// <summary>本地 ACF 与占位 EXE 和最新 public 分支信息一致。</summary>
     UpToDate,
-    /// <summary>现在执行一键更新会改动配置。</summary>
+    /// <summary>现在执行一键更新会改动 ACF 或占位 EXE。</summary>
     UpdateAvailable,
     /// <summary>版本冲突、字段不完整、网络失败等，不能自动更新。</summary>
     Unconfirmed,
@@ -23,9 +23,21 @@ public sealed record ConfigUpdateCheckResult(
     ConfigUpdateState State,
     IReadOnlyList<string> Reasons,
     string? LatestBuildId,
-    string Source)
+    string Source,
+    string? LocalBuildId = null,
+    IReadOnlyList<string>? PresetReasons = null)
 {
-    public bool CanUpdate => State == ConfigUpdateState.UpdateAvailable;
+    /// <summary>保存的预设字段与最新信息不一致的原因；不影响 Steam 配置是否最新。</summary>
+    public IReadOnlyList<string> PresetSyncReasons => PresetReasons ?? Array.Empty<string>();
+
+    public bool HasPresetDrift => PresetSyncReasons.Count > 0;
+
+    /// <summary>ACF 需要更新，或 ACF 已是最新但可通过更新同步预设记录。</summary>
+    public bool CanUpdate => State == ConfigUpdateState.UpdateAvailable
+        || (State == ConfigUpdateState.UpToDate && HasPresetDrift);
+
+    /// <summary>Steam 配置文件（ACF 或占位 EXE）本身需要写入。</summary>
+    public bool NeedsConfigUpdate => State == ConfigUpdateState.UpdateAvailable;
 }
 
 public sealed record ConfigUpdateCheckProgress(int Completed, int Total, ConfigUpdateCheckResult? Result);
@@ -149,8 +161,11 @@ public static class ConfigUpdateComparer
 
         var presetName = string.IsNullOrWhiteSpace(preset.Name) ? appId : preset.Name.Trim();
         var latestBuildId = string.IsNullOrWhiteSpace(plan.Selection.BuildId) ? null : plan.Selection.BuildId.Trim();
-        ConfigUpdateCheckResult Result(ConfigUpdateState state, IReadOnlyList<string> reasons) =>
-            new(preset.Id, presetName, appId, state, reasons, latestBuildId, source ?? "");
+        var localBuildId = string.IsNullOrWhiteSpace(snapshot?.BuildId) ? null : snapshot!.BuildId.Trim();
+        ConfigUpdateCheckResult Result(ConfigUpdateState state, IReadOnlyList<string> reasons,
+            IReadOnlyList<string>? presetReasons = null) =>
+            new(preset.Id, presetName, appId, state, reasons, latestBuildId, source ?? "", localBuildId,
+                presetReasons ?? Array.Empty<string>());
 
         if (!plan.IsSuccess) return Result(ConfigUpdateState.Unconfirmed, plan.Errors);
 
@@ -159,9 +174,9 @@ public static class ConfigUpdateComparer
             || latestBuild == 0)
             return Result(ConfigUpdateState.Unconfirmed, new[] { "最新版本信息缺少有效的 BuildID。" });
 
+        // A. 本机 ACF（含占位 EXE）与最新快照比较：决定 Steam 配置是否需要更新。
         var reasons = new List<string>();
 
-        // A. 本机 ACF 与最新快照比较。
         if (snapshot == null)
         {
             reasons.Add($"缺少配置文件 appmanifest_{appId}.acf");
@@ -227,36 +242,38 @@ public static class ConfigUpdateComparer
         }
 
         // B. 已保存预设与目标字段比较（一键更新会回写这些字段）。
+        // 预设只是 SteamCN 助手的本地记录，落后不代表 Steam 配置需要更新，因此单独列出。
+        var presetReasons = new List<string>();
         var presetBuild = (preset.BuildId ?? "").Trim();
         if (!string.Equals(presetBuild, latestBuildText, StringComparison.Ordinal))
-            reasons.Add($"预设 BuildID {(presetBuild.Length == 0 ? "未填写" : presetBuild)} → {latestBuildText}");
+            presetReasons.Add($"预设 BuildID {(presetBuild.Length == 0 ? "未填写" : presetBuild)} → {latestBuildText}");
 
         var presetDepots = preset.GetEffectiveSteamDepots()
             .Select(depot => depot.DepotId.Trim() + "=" + depot.ManifestId.Trim()).ToList();
         var targetDepots = plan.Depots.Candidates
             .Select(candidate => candidate.Depot.Id.Trim() + "=" + candidate.Manifest.Trim()).ToList();
         if (!presetDepots.SequenceEqual(targetDepots, StringComparer.Ordinal))
-            reasons.Add("预设 Depot 清单将更新");
+            presetReasons.Add("预设 Depot 清单将更新");
 
         var presetExecutable = (preset.ExecutableFileName ?? "").Trim();
         var targetExecutable = plan.Executable.Candidate?.Path ?? "";
         if (!string.Equals(NormalizeExecutable(presetExecutable), NormalizeExecutable(targetExecutable),
                 StringComparison.OrdinalIgnoreCase))
-            reasons.Add($"预设 Steam 占位文件名将更新：{(presetExecutable.Length == 0 ? "未填写" : presetExecutable)} → {targetExecutable}");
+            presetReasons.Add($"预设 Steam 占位文件名将更新：{(presetExecutable.Length == 0 ? "未填写" : presetExecutable)} → {targetExecutable}");
 
         var presetDisplayName = (preset.GameDisplayName ?? "").Trim();
         var targetDisplayName = plan.Selection.DisplayName.Trim();
         if (!string.Equals(presetDisplayName, targetDisplayName, StringComparison.Ordinal))
-            reasons.Add($"预设显示名称将更新：{(presetDisplayName.Length == 0 ? "未填写" : presetDisplayName)} → {targetDisplayName}");
+            presetReasons.Add($"预设显示名称将更新：{(presetDisplayName.Length == 0 ? "未填写" : presetDisplayName)} → {targetDisplayName}");
 
         var presetInstallDir = (preset.InstallDir ?? "").Trim();
         var targetInstallDir = plan.Selection.InstallDirectory.Trim();
         if (!string.Equals(presetInstallDir, targetInstallDir, StringComparison.Ordinal))
-            reasons.Add($"预设安装目录名将更新：{(presetInstallDir.Length == 0 ? "未填写" : presetInstallDir)} → {targetInstallDir}");
+            presetReasons.Add($"预设安装目录名将更新：{(presetInstallDir.Length == 0 ? "未填写" : presetInstallDir)} → {targetInstallDir}");
 
         return reasons.Count == 0
-            ? Result(ConfigUpdateState.UpToDate, Array.Empty<string>())
-            : Result(ConfigUpdateState.UpdateAvailable, reasons);
+            ? Result(ConfigUpdateState.UpToDate, Array.Empty<string>(), presetReasons)
+            : Result(ConfigUpdateState.UpdateAvailable, reasons, presetReasons);
     }
 
     private static int CountDepotDrift(IReadOnlyDictionary<string, string> localDepots,

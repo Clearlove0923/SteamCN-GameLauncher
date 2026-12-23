@@ -55,7 +55,8 @@ internal static class ConfigUpdateTests
             "missing ACF is reported as an available update");
 
         var clean = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(), true, plan, "fixture");
-        check(clean.State == ConfigUpdateState.UpToDate && clean.Reasons.Count == 0 && !clean.CanUpdate,
+        check(clean.State == ConfigUpdateState.UpToDate && clean.Reasons.Count == 0 && !clean.CanUpdate
+            && !clean.HasPresetDrift && clean.LocalBuildId == LatestBuildId,
             "matching ACF, placeholder and preset report up to date");
 
         var zeroTarget = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(targetBuildId: "0"), true, plan, "fixture");
@@ -88,13 +89,23 @@ internal static class ConfigUpdateTests
 
         var stalePreset = StalePreset();
         var staleResult = ConfigUpdateComparer.Compare(stalePreset, AppId, CleanSnapshot(), true, plan, "fixture");
-        check(staleResult.State == ConfigUpdateState.UpdateAvailable
-            && staleResult.Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
-            && staleResult.Reasons.Contains("预设 Depot 清单将更新")
-            && staleResult.Reasons.Contains("预设 Steam 占位文件名将更新：Old.exe → Game.exe")
-            && staleResult.Reasons.Contains("预设显示名称将更新：旧名称 → 异环")
-            && staleResult.Reasons.Contains("预设安装目录名将更新：OldDir → NTE"),
-            "stale saved preset fields are reported as pending writes");
+        check(staleResult.State == ConfigUpdateState.UpToDate && staleResult.Reasons.Count == 0
+            && staleResult.LocalBuildId == LatestBuildId && staleResult.CanUpdate && staleResult.HasPresetDrift
+            && !staleResult.NeedsConfigUpdate
+            && staleResult.PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+            && staleResult.PresetSyncReasons.Contains("预设 Depot 清单将更新")
+            && staleResult.PresetSyncReasons.Contains("预设 Steam 占位文件名将更新：Old.exe → Game.exe")
+            && staleResult.PresetSyncReasons.Contains("预设显示名称将更新：旧名称 → 异环")
+            && staleResult.PresetSyncReasons.Contains("预设安装目录名将更新：OldDir → NTE"),
+            "stale saved preset fields stay up to date and are reported as preset drift only");
+
+        var staleBoth = ConfigUpdateComparer.Compare(stalePreset, AppId, pendingSnapshot, true, plan, "fixture");
+        check(staleBoth.State == ConfigUpdateState.UpdateAvailable && staleBoth.NeedsConfigUpdate
+            && staleBoth.Reasons.All(text => !text.StartsWith("预设"))
+            && staleBoth.Reasons.Contains("1 个 Depot Manifest 落后")
+            && staleBoth.PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+            && staleBoth.PresetSyncReasons.Contains("预设 Depot 清单将更新"),
+            "stale preset list stays separate from the ACF update reasons");
 
         var wrongApp = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(appId: "999"), true, plan, "fixture");
         check(wrongApp.State == ConfigUpdateState.Unconfirmed
@@ -164,13 +175,15 @@ internal static class ConfigUpdateTests
 
             var detected = await checkService.CheckAsync(stalePreset, settings);
             check(detected.State == ConfigUpdateState.UpdateAvailable && detected.CanUpdate
-                && detected.LatestBuildId == LatestBuildId && detected.Source == "fixture"
+                && detected.LatestBuildId == LatestBuildId && detected.LocalBuildId == PendingBuildId
+                && detected.Source == "fixture"
                 && detected.Reasons.Contains($"BuildID {PendingBuildId} → {LatestBuildId}")
                 && detected.Reasons.Any(text => text.StartsWith("更新状态未复位（"))
                 && detected.Reasons.Contains("1 个 Depot Manifest 落后")
                 && detected.Reasons.Contains("占位 EXE 不存在：Game.exe")
-                && detected.Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}"),
-                "check service reports pending ACF, stale preset and missing placeholder");
+                && detected.Reasons.All(text => !text.StartsWith("预设"))
+                && detected.PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}"),
+                "check service reports pending ACF, missing placeholder and separate stale preset reasons");
             check(!File.Exists(placeholderPath) && await File.ReadAllTextAsync(acfPath) == pending
                 && !Directory.Exists(backups),
                 "detection is read-only: no placeholder, ACF change or backup");
@@ -180,9 +193,10 @@ internal static class ConfigUpdateTests
                 new SyncProgress<ConfigUpdateCheckProgress>(reported.Add));
             check(results.Count == 2
                 && results[0].State == ConfigUpdateState.UpdateAvailable
-                && !results[0].Reasons.Any(text => text.StartsWith("预设"))
+                && !results[0].HasPresetDrift
                 && results[1].State == ConfigUpdateState.UpdateAvailable
-                && results[1].Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+                && results[1].Reasons.All(text => !text.StartsWith("预设"))
+                && results[1].PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
                 && reported.Count == 2 && reported[1].Completed == 2 && reported[1].Total == 2
                 && reported[1].Result?.PresetId == stalePreset.Id,
                 "check-all reports progress and per-preset results in order");
@@ -222,8 +236,18 @@ internal static class ConfigUpdateTests
                 "update service persists the refreshed preset fields");
 
             var recheck = await checkService.CheckAsync(persisted!, settings);
-            check(recheck.State == ConfigUpdateState.UpToDate && recheck.Reasons.Count == 0,
+            check(recheck.State == ConfigUpdateState.UpToDate && recheck.Reasons.Count == 0
+                && !recheck.HasPresetDrift && !recheck.CanUpdate && recheck.LocalBuildId == LatestBuildId,
                 "re-check after update reports up to date");
+
+            // 真实场景：ACF 已由其他工具更新到最新，但 SteamCN 助手保存的预设仍是旧值。
+            var driftOnly = await checkService.CheckAsync(stalePreset, settings);
+            check(driftOnly.State == ConfigUpdateState.UpToDate && driftOnly.Reasons.Count == 0
+                && driftOnly.LocalBuildId == LatestBuildId && driftOnly.HasPresetDrift
+                && driftOnly.CanUpdate && !driftOnly.NeedsConfigUpdate
+                && driftOnly.PresetSyncReasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+                && driftOnly.PresetSyncReasons.Contains("预设 Depot 清单将更新"),
+                "up-to-date ACF with stale saved preset stays up to date and only flags preset drift");
 
             var conflictLibrary = Path.Combine(root, "conflict");
             var conflictAcf = Path.Combine(conflictLibrary, "steamapps", $"appmanifest_{AppId}.acf");
