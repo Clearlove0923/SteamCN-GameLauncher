@@ -4,12 +4,13 @@ public static class AppearancePageIds
 {
     public const string Home = "home";
     public const string GameConfiguration = "game-configuration";
+    public const string ConfigUpdates = "config-updates";
     public const string Screenshots = "screenshots";
     public const string Appearance = "appearance";
     public const string Settings = "settings";
 
     public static IReadOnlyList<string> All { get; } =
-        [Home, GameConfiguration, Screenshots, Appearance, Settings];
+        [Home, GameConfiguration, ConfigUpdates, Screenshots, Appearance, Settings];
 
     public static string Normalize(string? value) => All.Contains(value) ? value! : Home;
 }

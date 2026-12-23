@@ -267,6 +267,10 @@ public sealed partial class MainWindow : Window
                 AppearanceService.Instance.SetActivePage(AppearancePageIds.GameConfiguration);
                 NavigateToSteamConfiguration();
                 break;
+            case "ConfigUpdates":
+                AppearanceService.Instance.SetActivePage(AppearancePageIds.ConfigUpdates);
+                ContentFrame.Navigate(typeof(Views.Pages.ConfigUpdatePage));
+                break;
             case "Screenshots":
                 AppearanceService.Instance.SetActivePage(AppearancePageIds.Screenshots);
                 ContentFrame.Navigate(typeof(Views.Pages.ScreenshotGalleryPage), _customManifestService.GetInitialSidebarId());
@@ -339,6 +343,26 @@ public sealed partial class MainWindow : Window
         // 没有已添加游戏时仍打开内置配置，用户可在页面中点击“新建”。
         var id = _customManifestService.GetInitialSidebarId() ?? _customManifestService.GetBuiltInId();
         NavigateToCustom(id);
+    }
+
+    /// <summary>
+    /// 从其他页面打开指定游戏的「Steam 配置」页。先记录要打开的游戏，再选中对应导航项，
+    /// 让已有的导航切换流程（含未保存确认）统一接管页面跳转。
+    /// </summary>
+    internal void OpenGameConfiguration(string? presetId)
+    {
+        HideGameLibraryOverlay();
+        if (!string.IsNullOrWhiteSpace(presetId)) _customManifestService.Select(presetId);
+        var configurationItem = NavView.MenuItems
+            .OfType<NavigationViewItem>()
+            .FirstOrDefault(item => string.Equals(
+                item.Tag?.ToString(), "SteamConfiguration", StringComparison.Ordinal));
+        if (configurationItem == null) return;
+
+        if (ReferenceEquals(NavView.SelectedItem, configurationItem))
+            NavigateToSteamConfiguration();
+        else
+            NavView.SelectedItem = configurationItem;
     }
 
     private void GameLibraryNavItem_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)

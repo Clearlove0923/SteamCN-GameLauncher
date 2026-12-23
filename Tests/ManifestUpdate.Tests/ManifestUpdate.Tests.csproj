@@ -13,7 +13,11 @@
     <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../Models/SteamDepotConfig.cs" Link="Models/SteamDepotConfig.cs" />
     <Compile Include="../../Models/SteamAppInfo.cs" Link="Models/SteamAppInfo.cs" />
+    <Compile Include="../../Models/AppearanceSettings.cs" Link="Models/AppearanceSettings.cs" />
+    <Compile Include="../../Models/Home/HomeLayoutProfile.cs" Link="Models/Home/HomeLayoutProfile.cs" />
+    <Compile Include="../../Models/AppSettings.cs" Link="Models/AppSettings.cs" />
     <Compile Include="../../Services/SteamAppInfoService.cs" Link="Services/SteamAppInfoService.cs" />
+    <Compile Include="../../Services/SteamLiveAppInfoService.cs" Link="Services/SteamLiveAppInfoService.cs" />
     <Compile Include="../../Services/SteamAppSelectionService.cs" Link="Services/SteamAppSelectionService.cs" />
     <Compile Include="../../Services/SteamPathValidator.cs" Link="Services/SteamPathValidator.cs" />
     <Compile Include="../../Services/ManifestFileService.cs" Link="Services/ManifestFileService.cs" />
@@ -21,5 +25,17 @@
     <Compile Include="../../Services/SteamAppCacheReader.cs" Link="Services/SteamAppCacheReader.cs" />
     <Compile Include="../../Services/SteamUpdateInfoResolver.cs" Link="Services/SteamUpdateInfoResolver.cs" />
     <Compile Include="../../Services/AcfContentBuilder.cs" Link="Services/AcfContentBuilder.cs" />
+    <Compile Include="../../Services/SteamAcfSnapshot.cs" Link="Services/SteamAcfSnapshot.cs" />
+    <Compile Include="../../Services/SteamAutomaticUpdatePlan.cs" Link="Services/SteamAutomaticUpdatePlan.cs" />
+    <Compile Include="../../Services/ConfigUpdateCheckService.cs" Link="Services/ConfigUpdateCheckService.cs" />
+    <Compile Include="../../Services/SteamService.cs" Link="Services/SteamService.cs" />
+    <Compile Include="../../Services/SettingsService.cs" Link="Services/SettingsService.cs" />
+    <Compile Include="../../Services/CustomManifestService.cs" Link="Services/CustomManifestService.cs" />
+    <Compile Include="../../Services/SteamConfigUpdateService.cs" Link="Services/SteamConfigUpdateService.cs" />
+    <Compile Include="../../Services/SteamRestartService.cs" Link="Services/SteamRestartService.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+    <PackageReference Include="SteamKit2" Version="3.4.0" />
   </ItemGroup>
 </Project>

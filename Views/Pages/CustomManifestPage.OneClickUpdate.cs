@@ -70,16 +70,15 @@ public sealed partial class CustomManifestPage
                 return;
             }
 
-            var selection = SteamAppSelectionService.Select(app, options);
+            var plan = SteamAutomaticUpdatePlan.Create(resolved, options, originalExecutable);
+            var selection = plan.Selection;
             // Check before applying fetched fields: a stale result must not replace the preset.
             await SteamManifestUpdateGuard.EnsureWritableAsync(acfPath, appId, selection.BuildId, request.Token);
             if (_gameInfoRequest != request || request.IsCancellationRequested || PresetId != presetId
                 || SelectedGameLanguage != options.Language || inputSnapshot.Any(pair => pair.Key.Text != pair.Value))
                 return;
-            // Depot 是一个安装集合：所有通过平台、架构、语言和 DLC 过滤且拥有
-            // public Manifest 的候选都会按上游顺序共同写入。
-            var depotSet = SteamAppSelectionService.ChooseDepotsForAutomaticUpdate(selection);
-            var executableChoice = SteamAppSelectionService.ChooseExecutableForAutomaticUpdate(selection, originalExecutable);
+            var depotSet = plan.Depots;
+            var executableChoice = plan.Executable;
 
             _applyingGameInfo = true;
             try
@@ -104,15 +103,7 @@ public sealed partial class CustomManifestPage
             }
             finally { EndGameInfoUpdate(); }
 
-            var candidateErrors = new[]
-                {
-                    depotSet.Error,
-                    executableChoice.Error,
-                    string.IsNullOrWhiteSpace(selection.DisplayName) ? "没有获取到合法的显示名称。" : "",
-                    string.IsNullOrWhiteSpace(selection.InstallDirectory) ? "没有获取到合法的安装目录名。" : "",
-                    string.IsNullOrWhiteSpace(selection.BuildId) ? "public 分支没有可用 BuildID。" : ""
-                }
-                .Where(message => !string.IsNullOrWhiteSpace(message)).ToList();
+            var candidateErrors = plan.Errors;
             if (candidateErrors.Count > 0)
             {
                 var message = string.Join("\n", candidateErrors)
