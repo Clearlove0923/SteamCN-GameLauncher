@@ -12,6 +12,8 @@ in :mod:`home_content.provider_registry`.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import logging
 import sys
 from datetime import datetime, timezone
@@ -30,7 +32,8 @@ from ..models import (
     HomeContentRequest,
 )
 from ..provider_registry import create_provider
-from ..game_source_registry import match_game_source
+from ..game_source_registry import match_game_source, get_game_source_by_id
+from ..providers.hoyoplay_json import HoYoPlayJsonProvider
 from .sample_provider import build_sample_envelope, build_sample_screenshot_path
 
 # Diagnostics MUST go to stderr per the unified Python contract; stdout is
@@ -55,6 +58,35 @@ def create_app() -> FastAPI:
             "home_content.providers; this service only routes requests."
         ),
     )
+
+    # Keep only successful public metadata. Request IDs and local paths are never cached.
+    release_locks: dict[str, asyncio.Lock] = {}
+    releases: dict[str, tuple[float, datetime, HomeContent]] = {}
+
+    @app.post("/v1/game-release", response_model=HomeContentEnvelope)
+    async def game_release(request: HomeContentRequest) -> HomeContentEnvelope:
+        source = get_game_source_by_id(request.game_id)
+        content = HomeContent()
+        errors = []
+        try:
+            if (request.schema_version != 1 or not source or source.provider_id != "mihoyo"
+                    or "updateBranchUrl" not in source.provider_options):
+                raise ValueError("Unsupported release source")
+            # Never use the caller's URL, path or launcher options.
+            async with release_locks.setdefault(request.game_id, asyncio.Lock()):
+                cached = releases.get(request.game_id)
+                if cached and time.monotonic() < cached[0]:
+                    _, fetched_at, content = cached
+                else:
+                    content.update_info = await HoYoPlayJsonProvider().fetch_release(source.provider_options)
+                    fetched_at = datetime.now(timezone.utc)
+                    ttl = 60
+                    releases[request.game_id] = (time.monotonic() + ttl, fetched_at, content)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            fetched_at = datetime.now(timezone.utc)
+            errors.append(HomeContentError(code="release_unavailable", message="无法确认正式版本"))
+        return HomeContentEnvelope(request_id=request.request_id, provider_id="game-release",
+                                   fetched_at=fetched_at, content=content, errors=errors)
 
     @app.get("/healthz", tags=["meta"])
     def healthz() -> dict[str, Any]:

@@ -58,6 +58,7 @@ public sealed partial class SettingsPage : Page
         tglDeveloperMode.IsOn = _settings.DeveloperMode;
         tglDebugMode.IsOn = _settings.DebugMode;
         tglBetaChannel.IsOn = _settings.BetaChannel;
+        tglGameUpdates.IsOn = _settings.GameUpdatesEnabled;
         SetUpdateSourceSelection(_settings.UpdateSourceId);
         numHomeCacheMegabytes.Value = Math.Clamp(_settings.HomeCacheMaximumMegabytes, 128, 4096);
         numHomeCacheRetentionDays.Value = Math.Clamp(_settings.HomeCacheRetentionDays, 1, 90);
@@ -572,6 +573,19 @@ public sealed partial class SettingsPage : Page
 
         _settings.DebugMode = tglDebugMode.IsOn;
         SaveSettings();
+    }
+
+    private async void GameUpdates_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || tglGameUpdates.IsOn == _settings.GameUpdatesEnabled) return;
+        bool enabled = tglGameUpdates.IsOn;
+        if (_settingsService.Update(settings => settings.GameUpdatesEnabled = enabled))
+        {
+            _settings.GameUpdatesEnabled = enabled;
+            return;
+        }
+        tglGameUpdates.IsOn = _settings.GameUpdatesEnabled;
+        await ShowInfoAsync("无法保存游戏更新设置，已恢复原先的开关状态。");
     }
 
     private void BetaChannel_Toggled(object sender, RoutedEventArgs e)

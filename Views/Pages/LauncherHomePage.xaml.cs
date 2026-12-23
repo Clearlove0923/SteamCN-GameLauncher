@@ -59,11 +59,16 @@ public sealed partial class LauncherHomePage : Page
         ApplyLayoutProfile(_activeLayoutProfileId);
         ApplyHomeAppearance();
         _playTimeTimer.Start();
+        App.MainWindow.Activated -= ResourceWindowActivated;
+        App.MainWindow.Activated += ResourceWindowActivated;
+        RefreshResources();
         UpdatePlayTime();
     }
 
     private void LauncherHomePage_Unloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
+        App.MainWindow.Activated -= ResourceWindowActivated;
+        _resourceCancellation?.Cancel();
         _playTimeTimer.Stop();
         _appearanceService.Changed -= ApplyHomeAppearance;
         if (_homeContentService is IHomeContentRefreshSource refreshSource)
@@ -93,6 +98,7 @@ public sealed partial class LauncherHomePage : Page
         else
         {
             _currentGame = null;
+            ResetResources();
             _activeHomeRequest = null;
             _activeHomeMatch = null;
             StartGameButton.IsEnabled = false;
@@ -120,6 +126,8 @@ public sealed partial class LauncherHomePage : Page
     {
         _playTimeTimer.Stop();
         _navigatedAway = true;
+        _gameUpdatesEnabled = false;
+        ResetResources();
         _activeHomeRequest = null;
         _homeContentCancellation?.Cancel();
         _homeBackdrop.Clear(_homeBackdropOwner);
@@ -131,6 +139,7 @@ public sealed partial class LauncherHomePage : Page
         // 获取新游戏内容可能需要网络：先冻结旧视频当前帧，待新背景确实可显示再切换。
         _homeBackdrop.Hold(_homeBackdropOwner);
         _currentGame = game;
+        ResetResources();
         PlayTimeButton.IsEnabled = true;
         UpdatePlayTime();
         _activeHomeMatch = null;
@@ -155,6 +164,7 @@ public sealed partial class LauncherHomePage : Page
             return;
         }
         _activeHomeMatch = match;
+        if (IsLoaded) RefreshResources();
 
         _homeContentCancellation = new CancellationTokenSource();
         try
@@ -339,6 +349,8 @@ public sealed partial class LauncherHomePage : Page
             _logService.AddLog("[首页启动] 启动方式保存失败，本次页面内仍使用当前选择");
             game.HomeLaunchModeId = mode;
         }
+        ResetResources();
+        RefreshResources();
     }
 
     private async void StartGameButton_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
@@ -351,7 +363,14 @@ public sealed partial class LauncherHomePage : Page
         StartGameText.Text = "正在启动";
         try
         {
-            var result = game.HomeLaunchModeId switch
+            if (_gameUpdatesEnabled && _resourceCheck?.NeedsClient == true)
+            {
+                _resources.OpenLauncher(game.LauncherExePath.Trim());
+                _returnFromLauncher = true;
+                return;
+            }
+            var mode = game.HomeLaunchModeId;
+            var result = mode switch
             {
                 HomeLaunchModeIds.DirectCn => _directGameLaunchService.Launch(game),
                 HomeLaunchModeIds.SteamInternational =>
@@ -360,13 +379,19 @@ public sealed partial class LauncherHomePage : Page
             };
             _logService.AddLog($"[首页启动] {result.Message}");
             if (result.IsSuccess)
-                PlayTimeService.Instance.NoteLaunch(game.Id, game.HomeLaunchModeId);
+            {
+                PlayTimeService.Instance.NoteLaunch(game.Id, mode);
+            }
             if (!result.IsSuccess)
                 await ShowInfoAsync(result.Message);
         }
+        catch (Exception ex)
+        {
+            await ShowInfoAsync(ex.Message);
+        }
         finally
         {
-            StartGameText.Text = "开始游戏";
+            RenderResourceButton();
             StartGameButton.IsEnabled = _currentGame is not null;
         }
     }

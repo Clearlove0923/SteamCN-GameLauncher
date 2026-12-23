@@ -36,6 +36,8 @@ public class AppSettings
     public bool DeveloperMode { get; set; } = false;
     public bool DebugMode { get; set; } = false;
     public bool BetaChannel { get; set; } = false;
+    /// <summary>控制游戏本体更新检查和预下载，不影响启动器自身更新。</summary>
+    public bool GameUpdatesEnabled { get; set; } = true;
     /// <summary>Kachina 更新包来源。CNB 为默认源，GitHub 为备用源。</summary>
     public string UpdateSourceId { get; set; } = "cnb";
     public string Language { get; set; } = "zh-CN";

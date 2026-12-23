@@ -4,6 +4,12 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:controls="using:SteamCNGameLauncher.Views.Controls">
     <Grid Background="{StaticResource AppearancePageBackground}">
+        <InfoBar x:Name="ResourceNotice" HorizontalAlignment="Right" VerticalAlignment="Top"
+                 Margin="16,24,24,0" MaxWidth="440" IsClosable="True" Canvas.ZIndex="10">
+            <InfoBar.ActionButton>
+                <Button x:Name="PreDownloadButton" Content="预下载" Visibility="Collapsed" Click="PreDownload_Click"/>
+            </InfoBar.ActionButton>
+        </InfoBar>
         <!-- 首页内容覆盖在全窗口背景上，位置按 1920×1080 米哈游启动器参考布局设置。 -->
         <!-- 资讯面板尺寸由 HomeLayoutProfile 控制，不同 Provider 可使用不同布局档案。 -->
         <Border x:Name="NewsPanel" Width="576" Height="425" Margin="90,0,0,76" Visibility="Collapsed"
@@ -68,6 +74,10 @@
                         ToolTipService.ToolTip="启动设置">
                     <Button.Flyout>
                         <MenuFlyout Placement="TopEdgeAlignedRight">
+                            <MenuFlyoutItem x:Name="ResourceCheckItem" Text="检查游戏更新"
+                                            Visibility="Collapsed" Click="ResourceCheck_Click"/>
+                            <MenuFlyoutItem x:Name="ResourceLaunchItem" Text="打开官方启动器"
+                                            Visibility="Collapsed" Click="ResourceLaunch_Click"/>
                             <MenuFlyoutSubItem Text="游戏启动方式">
                                 <ToggleMenuFlyoutItem x:Name="DirectCnLaunchModeItem" Text="国服"
                                                       Click="LaunchModeMenuItem_Click"/>

@@ -153,6 +153,9 @@ public sealed record HomeNewsItem
 
 public sealed record HomeUpdateInfo
 {
+    [JsonPropertyName("preDownloadVersion")]
+    public string? PreDownloadVersion { get; init; }
+
     [JsonPropertyName("version")]
     public string? Version { get; init; }
 

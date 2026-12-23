@@ -238,3 +238,15 @@ SteamCN 内置适配游戏统一使用中国大陆来源。EXE 别名、安装�
 - 切换游戏时旧动画继续播放，新解码器在不可见槽位预热；客户端同时确认播放状态、播放进度、自然尺寸和帧服务器已成功复制真实帧后，才暂停旧解码器，并在同一输出纹理内用 500 ms 缓动混合新旧帧，完成 200 ms 后释放旧解码器。本地 MP4 继续使用两个相同播放项预读循环，其余视频使用播放器原生循环；检测到播放位置回绕时保留末帧，并在同一输出纹理内用 300 ms 混合到新一轮帧，避免循环点重建或切换可视表面。窗口隐藏到托盘前暂停播放器，重新显示后重新执行首帧稳定检测再继续切换。首帧在四秒内仍未形成有效尺寸、连续播放进度和可复制帧时放弃该视频并回退静态背景。
 - 随运行时分发的 FFmpeg 构建启用了 GPL 组件（含 libx264）。分发安装包时需保留 FFmpeg 的许可与对应源码获取信息；上游说明见 [FFmpeg legal](https://ffmpeg.org/legal.html)、[imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) 和 [Gyan 构建](https://www.gyan.dev/ffmpeg/builds/)。
 - 并发的相同请求只允许一个真实刷新；页面通过 `IHomeContentRefreshSource` 接收后台刷新和媒体落盘结果。
+
+## 原神国服本体更新与预下载
+
+设置页的“游戏更新与预下载”总开关对应 GameUpdatesEnabled，默认开启，旧配置缺少该字段时也开启。关闭后返回首页即生效，跳过游戏版本请求，隐藏游戏更新菜单和预下载入口，主按钮按原启动方式启动。已校验的缓存保留。此开关不控制启动器自身的软件更新，也不改变游戏内的更新行为。
+
+Windows 国服正式渠道（zh-cn，YuanShen.exe，channel 与 sub_channel 都为 1）。2026-12-23 核对 [HoYoPlay 正式分支](https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches?launcher_id=jGHBHlcOq1&language=zh-cn) 和 Sophon getPatchBuild。接口为厂商内部接口，可能变化。测试样本见 python/tests/test_game_release.py 和 Tests/GameResource.Tests/Program.cs。
+
+POST /v1/game-release 使用 v1 首页 envelope，providerId 为 game-release。Python 按配置的 game ID 和 biz 选择唯一分支，按游戏合并请求并缓存成功结果 60 秒。content.updateInfo.version 表示正式 main.tag，新增的可空字符串 preDownloadVersion 仅表示高于正式版的 pre_download.tag。无预下载或字段异常时该字段为空。预下载不改变启动方式，只有本体低于正式版时主按钮才切换到“更新游戏”，由用户指定的官方启动器完成正式安装。原神自行处理进入游戏后的热更新，无需第三方调度配置。
+
+点击预下载后 C# 重新核对官方分支和 diff_tags，使用官方预下载分支参数请求 Sophon 差分清单。只处理配置中指定的官方 HTTPS CDN，限定清单大小，校验解压后的 MD5，按当前版本和已安装语音包筛选并去重。确认后并发下载，校验完成的文件放入游戏根目录 ldiff，保留已校验的完整文件供重试。任务内支持暂停及 Range 续传，取消时清理未完成的临时文件。不会修改 config.ini、已安装文件或 Persistent。无适用差分、清单异常或语音包无法识别时使用启动设置中的“打开官方启动器”。请勿同时运行两个更新任务。
+
+本次官方分支未开放预下载。只读验证了正式 7.3.0 对 7.2.0 的历史差分清单（游戏、中文、日文），预下载分支使用模拟响应测试。ldiff 路径参考 [Starward 的 Sophon 缓存处理](https://github.com/Scighost/Starward/blob/7970990a251f7dfffe3920204dda12beaa3dbf5e/src/Starward.GameInstall/Step/ChunkStepBase.cs)。尚未确认官方启动器复用缓存，正式更新时可能重新下载。

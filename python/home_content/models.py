@@ -60,6 +60,7 @@ class HomeNewsItem(ContractModel):
 
 
 class HomeUpdateInfo(ContractModel):
+    pre_download_version: Optional[str] = None
     version: Optional[str] = None
     title: Optional[str] = None
     summary: Optional[str] = None

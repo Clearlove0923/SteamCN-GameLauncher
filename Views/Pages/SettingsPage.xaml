@@ -263,6 +263,26 @@
                 </StackPanel>
             </Border>
 
+            <Border Background="{StaticResource AppearanceCardBackground}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="游戏更新与预下载" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="目前支持原神国服。遇到更新问题时可关闭，首页将跳过版本检查，按原来的方式启动游戏。"
+                                   FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="tglGameUpdates" Grid.Column="1" VerticalAlignment="Center"
+                                  AutomationProperties.Name="游戏更新与预下载"
+                                  OffContent="已关闭" OnContent="已开启" Toggled="GameUpdates_Toggled"/>
+                </Grid>
+            </Border>
+
             <!-- 软件更新 -->
             <Border Background="{StaticResource AppearanceCardBackground}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"

@@ -56,6 +56,7 @@ from ..models import (
     HomeContentError,
     HomeContentRequest,
     HomeNewsItem,
+    HomeUpdateInfo,
 )
 from .base import HomeContentProvider
 
@@ -155,6 +156,31 @@ class HoYoPlayJsonProvider(HomeContentProvider):
             news=news,
             update_info=None,
         )
+
+    async def fetch_release(self, options: dict[str, Any]) -> HomeUpdateInfo:
+        """Report the production and optional pre-download versions separately."""
+        payload = await self._fetch_json(
+            options["updateBranchUrl"], launcher_id=options["launcher_id"],
+            language=options["language"],
+        )
+        if payload.get("retcode") not in (0, "0"):
+            raise ValueError("Missing branch status")
+        matches = [
+            item for item in payload["data"]["game_branches"]
+            if item["game"]["biz"] == options["gameBiz"]
+            and item["game"]["id"] == options["updateGameId"]
+        ]
+        if len(matches) != 1:
+            raise ValueError("Ambiguous game branch")
+        version = matches[0]["main"]["tag"]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise ValueError("Invalid version")
+        pre = matches[0].get("pre_download")
+        tag = pre.get("tag") if isinstance(pre, dict) else None
+        if (not isinstance(tag, str) or not re.fullmatch(r"[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}", tag)
+                or tuple(map(int, tag.split("."))) <= tuple(map(int, version.split(".")))):
+            tag = None
+        return HomeUpdateInfo(version=version, pre_download_version=tag)
 
     async def _fetch_json(
         self,

@@ -125,6 +125,15 @@ try
     Check(SupportedGameRegistry.GetProviderOptions("not-supported").Count == 0,
         "unknown games do not receive implicit source-specific options");
     var store = new SettingsService(settingsPath);
+    Check(store.Load().GameUpdatesEnabled, "game update checks default to enabled");
+    File.WriteAllText(settingsPath, """{"BetaChannel":true}""");
+    Check(store.Load().GameUpdatesEnabled, "legacy settings keep the current game update behavior");
+    Check(store.Update(s => s.GameUpdatesEnabled = false)
+        && new SettingsService(settingsPath).Load() is { GameUpdatesEnabled: false, BetaChannel: true },
+        "disabling game updates persists independently of launcher updates");
+    Check(store.Update(s => s.GameUpdatesEnabled = true) && store.Load().GameUpdatesEnabled,
+        "game update checks can be re-enabled");
+    store.Save(new AppSettings());
     var service = new CustomManifestService(store);
     Check(service.GetInitialSidebarId() == null && service.GetSidebarItems().Count == 0,
         "fresh install has no default game");

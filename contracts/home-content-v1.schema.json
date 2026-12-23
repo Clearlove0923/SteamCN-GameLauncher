@@ -72,7 +72,13 @@
             }
           }
         },
-        "updateInfo": { "type": ["object", "null"] }
+        "updateInfo": {
+          "type": ["object", "null"],
+          "properties": {
+            "version": { "type": ["string", "null"] },
+            "preDownloadVersion": { "type": ["string", "null"] }
+          }
+        }
       }
     },
     "errors": {

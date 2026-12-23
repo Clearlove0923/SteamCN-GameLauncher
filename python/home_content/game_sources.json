@@ -166,6 +166,12 @@
       "launcher_id": "jGHBHlcOq1",
       "language": "zh-cn",
       "gameBiz": "hk4e_cn",
+      "updateBranchUrl": "https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches",
+      "updateGameId": "1Z8W5NHUQb",
+      "sophonPatchUrl": "https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/getPatchBuild",
+      "sophonCdn": "https://autopatchcn.yuanshen.com",
+      "channel": "1",
+      "sub_channel": "1",
       "videoOnly": true
     }
   },
