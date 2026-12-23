@@ -66,6 +66,9 @@
                 <NavigationViewItem Content="Steam 配置" Tag="SteamConfiguration" ToolTipService.ToolTip="游戏配置">
                     <NavigationViewItem.Icon><SymbolIcon Symbol="Repair" Foreground="White"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="配置更新" Tag="ConfigUpdates" ToolTipService.ToolTip="检测并更新 Steam 配置">
+                    <NavigationViewItem.Icon><SymbolIcon Symbol="Sync" Foreground="White"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="截图" Tag="Screenshots" ToolTipService.ToolTip="游戏截图">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" Foreground="White"/></NavigationViewItem.Icon>
                 </NavigationViewItem>

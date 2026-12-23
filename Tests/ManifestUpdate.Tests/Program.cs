@@ -150,4 +150,6 @@ finally
     if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
 }
 
+await ConfigUpdateTests.Run(Check);
+
 Console.WriteLine($"All {checks} checks passed.");

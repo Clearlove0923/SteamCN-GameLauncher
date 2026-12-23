@@ -148,9 +148,10 @@ public sealed partial class AppearanceSettingsPage : Page
         TargetPage.SelectedIndex = _selectedPageId switch
         {
             AppearancePageIds.GameConfiguration => 1,
-            AppearancePageIds.Screenshots => 2,
-            AppearancePageIds.Appearance => 3,
-            AppearancePageIds.Settings => 4,
+            AppearancePageIds.ConfigUpdates => 2,
+            AppearancePageIds.Screenshots => 3,
+            AppearancePageIds.Appearance => 4,
+            AppearancePageIds.Settings => 5,
             _ => 0,
         };
         var profile = EditingProfile;

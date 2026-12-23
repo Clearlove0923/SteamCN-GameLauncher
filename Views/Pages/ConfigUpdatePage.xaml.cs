@@ -1,0 +1,652 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using SteamCNGameLauncher.Models;
+using SteamCNGameLauncher.Services;
+using Windows.UI;
+
+namespace SteamCNGameLauncher.Views.Pages;
+
+/// <summary>
+/// 「配置更新」页：列出所有已保存游戏，一键检测本机 Steam 配置文件（appmanifest_*.acf）
+/// 与已保存预设是否有更新，并支持行内更新与一键更新全部。
+/// </summary>
+public sealed partial class ConfigUpdatePage : Page
+{
+    private readonly SettingsService _settingsService = new();
+    private readonly CustomManifestService _customManifestService = CustomManifestService.Instance;
+    private readonly ConfigUpdateCheckService _checkService = new();
+    private readonly SteamConfigUpdateService _updateService = new();
+    private readonly ObservableCollection<ConfigUpdateRow> _rows = [];
+
+    private WorkSession? _work;
+    private bool _active;
+
+    public ConfigUpdatePage()
+    {
+        InitializeComponent();
+        UpdateList.ItemsSource = _rows;
+        Loaded += async (_, _) =>
+        {
+            _active = true;
+            try
+            {
+                ReloadRows();
+                // 进入页面时自动检测尚未检测的游戏；用户可随时点击「检测配置更新」强制重检。
+                await CheckRowsAsync(_rows.Where(row => row.Result == null).ToList());
+            }
+            catch (Exception ex)
+            {
+                Log("[配置更新][错误] 初始化页面失败：" + ex);
+                ShowStatus("读取配置失败", "读取已保存的游戏配置时出错：" + ex.Message, InfoBarSeverity.Error);
+            }
+        };
+        Unloaded += (_, _) =>
+        {
+            _active = false;
+            CancelWork();
+            UpdateButtons();
+        };
+    }
+
+    private bool IsBusy => _work != null;
+
+    private void ReloadRows()
+    {
+        var presets = _customManifestService.GetSidebarItems();
+        _rows.Clear();
+        foreach (var preset in presets) _rows.Add(new ConfigUpdateRow(preset));
+        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateButtons();
+    }
+
+    private ConfigUpdateRow? FindRow(string presetId) =>
+        _rows.FirstOrDefault(row => string.Equals(row.PresetId, presetId, StringComparison.OrdinalIgnoreCase));
+
+    private WorkSession? TryBeginWork()
+    {
+        if (_work != null) return null;
+        _work = new WorkSession();
+        return _work;
+    }
+
+    private void EndWork(WorkSession work)
+    {
+        if (!ReferenceEquals(_work, work)) return;
+        _work = null;
+        UpdateButtons();
+    }
+
+    private void CancelWork()
+    {
+        var work = _work;
+        _work = null;
+        if (work == null) return;
+        try { work.Cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void UpdateButtons()
+    {
+        var busy = IsBusy;
+        RefreshButton.IsEnabled = !busy;
+        CheckButton.IsEnabled = !busy && _rows.Count > 0;
+        UpdateAllButton.IsEnabled = !busy && _rows.Any(row => row.CanUpdate);
+        foreach (var row in _rows) row.SetPageBusy(busy);
+
+        BusyRing.IsActive = busy;
+        BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        BusyText.Text = busy ? (_work!.Checking ? "正在检测配置更新…" : "正在更新配置…") : "";
+        UpdateSummary();
+    }
+
+    private void UpdateSummary()
+    {
+        var total = _rows.Count;
+        if (total == 0)
+        {
+            SummaryText.Text = "";
+            return;
+        }
+
+        var checkedCount = _rows.Count(row => row.Result != null);
+        if (checkedCount == 0)
+        {
+            SummaryText.Text = $"共 {total} 个已保存游戏";
+            return;
+        }
+
+        var updatable = _rows.Count(row => row.Result?.State == ConfigUpdateState.UpdateAvailable);
+        var upToDate = _rows.Count(row => row.Result?.State == ConfigUpdateState.UpToDate);
+        var unconfirmed = _rows.Count(row => row.Result?.State == ConfigUpdateState.Unconfirmed);
+        SummaryText.Text = $"已检测 {checkedCount}/{total}：{updatable} 可更新 · {upToDate} 已是最新"
+            + (unconfirmed > 0 ? $" · {unconfirmed} 无法确认" : "");
+    }
+
+    private void ShowStatus(string title, string message, InfoBarSeverity severity)
+    {
+        StatusBar.Title = title;
+        StatusBar.Message = message;
+        StatusBar.Severity = severity;
+        StatusBar.IsOpen = true;
+    }
+
+    private static void Log(string message) => LogService.Instance.AddLog(message);
+
+    private void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy) return;
+        ReloadRows();
+        StatusBar.IsOpen = false;
+    }
+
+    private async void CheckButton_Click(object sender, RoutedEventArgs e)
+        => await CheckRowsAsync(_rows.ToList());
+
+    private async Task CheckRowsAsync(IReadOnlyList<ConfigUpdateRow> targets)
+    {
+        if (targets.Count == 0) return;
+        var work = TryBeginWork();
+        if (work == null) return;
+        work.Checking = true;
+
+        foreach (var row in targets) row.BeginCheck();
+        StatusBar.IsOpen = false;
+        UpdateButtons();
+
+        try
+        {
+            var settings = _settingsService.Load();
+            var presets = targets.Select(row => row.Preset).ToList();
+            var progress = new InlineProgress<ConfigUpdateCheckProgress>(update =>
+            {
+                if (update.Result is not { } result) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_active || !ReferenceEquals(_work, work) || work.Cts.IsCancellationRequested) return;
+                    FindRow(result.PresetId)?.ApplyResult(result);
+                    UpdateButtons();
+                });
+            });
+
+            var results = await _checkService.CheckAllAsync(presets, settings, progress, work.Cts.Token);
+            if (!_active || !ReferenceEquals(_work, work) || work.Cts.IsCancellationRequested) return;
+            foreach (var result in results) FindRow(result.PresetId)?.ApplyResult(result);
+            ShowCheckSummary(results);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log($"[配置更新][错误] 检测失败：{ex}");
+            if (ReferenceEquals(_work, work))
+                ShowStatus("检测失败", "检测配置更新时出现错误：" + ex.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            foreach (var row in targets) row.EndCheck();
+            EndWork(work);
+        }
+    }
+
+    private void ShowCheckSummary(IReadOnlyList<ConfigUpdateCheckResult> results)
+    {
+        var updatable = results.Count(result => result.State == ConfigUpdateState.UpdateAvailable);
+        var upToDate = results.Count(result => result.State == ConfigUpdateState.UpToDate);
+        var unconfirmed = results.Count(result => result.State == ConfigUpdateState.Unconfirmed);
+        var notApplicable = results.Count(result => result.State == ConfigUpdateState.NotApplicable);
+
+        var parts = new List<string>
+        {
+            $"共检测 {results.Count} 个已保存游戏",
+            $"{updatable} 个可更新",
+            $"{upToDate} 个已是最新",
+        };
+        if (unconfirmed > 0) parts.Add($"{unconfirmed} 个无法确认");
+        if (notApplicable > 0) parts.Add($"{notApplicable} 个不适用");
+        var message = string.Join("，", parts) + "。";
+        if (updatable > 0) message += "可点击行内「更新」或右上角「一键更新全部」写入配置，更新后请完全重启 Steam。";
+
+        var severity = updatable > 0
+            ? InfoBarSeverity.Informational
+            : unconfirmed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+        ShowStatus("检测完成", message, severity);
+        Log($"[配置更新] 检测完成：{message}");
+    }
+
+    private async void UpdateRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ConfigUpdateRow row } || !row.CanUpdate) return;
+        await UpdateRowsAsync([row]);
+    }
+
+    private async void UpdateAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        var targets = _rows.Where(row => row.CanUpdate).ToList();
+        if (targets.Count == 0 || IsBusy || XamlRoot == null) return;
+
+        var list = string.Join("\n", targets.Select(row =>
+        {
+            var latest = row.Result?.LatestBuildId;
+            return string.IsNullOrWhiteSpace(latest)
+                ? $"• {row.Name}（AppID {row.AppIdText}）"
+                : $"• {row.Name}（AppID {row.AppIdText}） → BuildID {latest}";
+        }));
+        var dialog = new ContentDialog
+        {
+            Title = "一键更新全部",
+            Content = $"将更新以下 {targets.Count} 个游戏的 Steam 配置文件（写入前会自动备份原 ACF）：\n\n{list}\n\n更新完成后请完全重启 Steam。",
+            PrimaryButtonText = "全部更新",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (!_active) return;
+
+        // 确认期间状态可能已变化，更新前重新取一次可更新的行。
+        targets = _rows.Where(row => row.CanUpdate).ToList();
+        await UpdateRowsAsync(targets);
+    }
+
+    private async Task UpdateRowsAsync(IReadOnlyList<ConfigUpdateRow> targets)
+    {
+        if (targets.Count == 0) return;
+        var work = TryBeginWork();
+        if (work == null) return;
+        work.Checking = false;
+
+        StatusBar.IsOpen = false;
+        UpdateButtons();
+
+        var succeeded = 0;
+        var failures = new List<string>();
+        try
+        {
+            var settings = _settingsService.Load();
+            if (string.IsNullOrWhiteSpace(settings.SteamInstallPath)
+                || string.IsNullOrWhiteSpace(settings.SteamLibraryPath)
+                || string.IsNullOrWhiteSpace(settings.SteamId))
+            {
+                ShowStatus("无法更新", "请先在「设置」中填写 Steam 安装路径、SteamLibrary 路径和 SteamID64。", InfoBarSeverity.Warning);
+                return;
+            }
+
+            foreach (var row in targets)
+            {
+                if (work.Cts.IsCancellationRequested) break;
+                var preset = _customManifestService.GetById(row.PresetId);
+                if (preset == null)
+                {
+                    failures.Add($"{row.Name}：预设已不存在，可能已被删除。");
+                    row.EndUpdateFailure("预设已不存在，可能已被删除。");
+                    continue;
+                }
+
+                row.BeginUpdate();
+                try
+                {
+                    var outcome = await _updateService.ApplyAsync(preset, settings, work.Cts.Token);
+                    row.MarkUpdated(outcome);
+                    succeeded++;
+                    Log($"[配置更新][完成] {row.Name}（AppID {row.AppIdText}）已更新到 BuildID {outcome.BuildId}，"
+                        + $"Depot：{string.Join(", ", outcome.DepotIds)}"
+                        + (outcome.Changed ? "" : "（ACF 内容原本已一致）"));
+                }
+                catch (OperationCanceledException) when (work.Cts.IsCancellationRequested)
+                {
+                    row.EndUpdate();
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    var message = ex is SteamAppInfoException ? ex.Message : "更新失败：" + ex.Message;
+                    failures.Add($"{row.Name}：{message}");
+                    row.EndUpdateFailure(message);
+                    Log($"[配置更新][错误] {row.Name}（AppID {row.AppIdText}）更新失败：{ex}");
+                }
+                finally
+                {
+                    row.EndUpdate();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"[配置更新][错误] 更新流程异常：{ex}");
+            failures.Add("更新流程异常：" + ex.Message);
+        }
+        finally
+        {
+            foreach (var row in targets) row.EndUpdate();
+            EndWork(work);
+        }
+
+        if (work.Cts.IsCancellationRequested || !_active) return;
+
+        if (failures.Count == 0)
+        {
+            if (succeeded > 0)
+                ShowStatus("更新完成", $"已更新 {succeeded} 个游戏的配置。请完全重启 Steam 使新配置生效。", InfoBarSeverity.Success);
+        }
+        else
+        {
+            ShowStatus("部分更新未完成",
+                $"成功 {succeeded} 个，失败 {failures.Count} 个：\n" + string.Join("\n", failures),
+                InfoBarSeverity.Warning);
+        }
+    }
+
+    private async void DetailsRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ConfigUpdateRow row } || XamlRoot == null) return;
+        var dialog = new ContentDialog
+        {
+            Title = row.Name,
+            Content = BuildDetailsContent(row),
+            CloseButtonText = "关闭",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+
+    private static UIElement BuildDetailsContent(ConfigUpdateRow row)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"AppID：{row.AppIdText}　当前 BuildID：{row.CurrentBuildIdText}　最新 BuildID：{row.LatestBuildIdText}",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(new TextBlock { Text = $"状态：{row.StatusText}", FontWeight = FontWeights.SemiBold });
+
+        if (!string.IsNullOrWhiteSpace(row.Error))
+            panel.Children.Add(new TextBlock { Text = "上次更新失败：" + row.Error, TextWrapping = TextWrapping.Wrap });
+
+        var result = row.Result;
+        if (result == null)
+        {
+            panel.Children.Add(new TextBlock { Text = "该游戏尚未完成检测。", TextWrapping = TextWrapping.Wrap });
+        }
+        else
+        {
+            if (result.Reasons.Count > 0)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = result.State == ConfigUpdateState.UpdateAvailable ? "可更新（将产生以下变更）：" : "原因：",
+                    FontWeight = FontWeights.SemiBold,
+                });
+                foreach (var reason in result.Reasons)
+                    panel.Children.Add(new TextBlock { Text = "• " + reason, TextWrapping = TextWrapping.Wrap });
+            }
+            else if (result.State == ConfigUpdateState.UpToDate)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "本机 ACF、占位 EXE 和已保存预设均与最新版本一致，无需更新。",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.Source))
+                panel.Children.Add(new TextBlock { Text = "信息来源：" + result.Source, TextWrapping = TextWrapping.Wrap });
+        }
+
+        return new ScrollViewer
+        {
+            Content = panel,
+            MaxHeight = 420,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+    }
+
+    private void OpenConfigRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ConfigUpdateRow row }) return;
+        if (App.MainWindow is MainWindow main) main.OpenGameConfiguration(row.PresetId);
+    }
+
+    private void GoToConfiguration_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is MainWindow main) main.OpenGameConfiguration(null);
+    }
+
+    private sealed class WorkSession
+    {
+        public CancellationTokenSource Cts { get; } = new();
+        public bool Checking { get; set; }
+    }
+
+    private sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+
+    /// <summary>列表行视图模型：保存检测结果、更新中状态与绑定文案。</summary>
+    private sealed class ConfigUpdateRow : INotifyPropertyChanged
+    {
+        private static readonly SolidColorBrush UpToDateBrush = new(Color.FromArgb(255, 63, 174, 106));
+        private static readonly SolidColorBrush UpdateBrush = new(Color.FromArgb(255, 63, 154, 235));
+        private static readonly SolidColorBrush UnconfirmedBrush = new(Color.FromArgb(255, 222, 152, 30));
+        private static readonly SolidColorBrush NeutralBrush = new(Color.FromArgb(255, 138, 138, 138));
+
+        private ConfigUpdateCheckResult? _result;
+        private string? _note;
+        private string? _error;
+        private bool _checkingRow;
+        private bool _updatingRow;
+        private bool _pageBusy;
+
+        public ConfigUpdateRow(CustomManifestPreset preset)
+        {
+            Preset = preset;
+            PresetId = preset.Id;
+            Name = string.IsNullOrWhiteSpace(preset.Name)
+                ? (string.IsNullOrWhiteSpace(preset.AppId) ? "未命名游戏" : preset.AppId.Trim())
+                : preset.Name.Trim();
+            AppIdText = string.IsNullOrWhiteSpace(preset.AppId) ? "—" : preset.AppId.Trim();
+            CurrentBuildId = string.IsNullOrWhiteSpace(preset.BuildId) ? "" : preset.BuildId.Trim();
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public CustomManifestPreset Preset { get; }
+        public string PresetId { get; }
+        public string Name { get; }
+        public string AppIdText { get; }
+        public string CurrentBuildId { get; }
+        public ConfigUpdateCheckResult? Result => _result;
+        public string? Error => _error;
+
+        public bool CanUpdate => _result?.State == ConfigUpdateState.UpdateAvailable
+            && !_pageBusy && !_checkingRow && !_updatingRow;
+
+        public bool HasDetails => _result != null || !string.IsNullOrWhiteSpace(_error);
+
+        public string CurrentBuildIdText => CurrentBuildId.Length == 0 ? "—" : CurrentBuildId;
+
+        public string LatestBuildIdText =>
+            string.IsNullOrWhiteSpace(_result?.LatestBuildId) ? "—" : _result!.LatestBuildId!.Trim();
+
+        public string UpdateButtonText => _updatingRow ? "更新中…" : "更新";
+
+        public string StatusText
+        {
+            get
+            {
+                if (_updatingRow) return "更新中…";
+                if (_checkingRow) return "检测中…";
+                return _result?.State switch
+                {
+                    ConfigUpdateState.UpToDate => "已是最新",
+                    ConfigUpdateState.UpdateAvailable => "可更新",
+                    ConfigUpdateState.Unconfirmed => "无法确认",
+                    ConfigUpdateState.NotApplicable => "不适用",
+                    _ => "未检测",
+                };
+            }
+        }
+
+        public string StatusGlyph
+        {
+            get
+            {
+                if (_updatingRow || _checkingRow) return "\uE895";
+                return _result?.State switch
+                {
+                    ConfigUpdateState.UpToDate => "\uE73E",
+                    ConfigUpdateState.UpdateAvailable => "\uE896",
+                    ConfigUpdateState.Unconfirmed => "\uE7BA",
+                    _ => "\uE946",
+                };
+            }
+        }
+
+        public Brush StatusBrush
+        {
+            get
+            {
+                if (_updatingRow) return UpdateBrush;
+                if (_checkingRow) return NeutralBrush;
+                return _result?.State switch
+                {
+                    ConfigUpdateState.UpToDate => UpToDateBrush,
+                    ConfigUpdateState.UpdateAvailable => UpdateBrush,
+                    ConfigUpdateState.Unconfirmed => UnconfirmedBrush,
+                    _ => NeutralBrush,
+                };
+            }
+        }
+
+        public string Subtitle
+        {
+            get
+            {
+                if (_updatingRow) return "正在获取最新信息并写入配置…";
+                if (_checkingRow) return "正在检测…";
+                if (!string.IsNullOrWhiteSpace(_error)) return "上次更新失败：" + FirstLine(_error!);
+                if (_result == null) return "尚未检测，点击「检测配置更新」";
+                if (_result.State == ConfigUpdateState.UpToDate)
+                    return !string.IsNullOrWhiteSpace(_note) ? _note! : "本机配置与已保存预设均与最新版本一致";
+                if (!string.IsNullOrWhiteSpace(_note)) return _note!;
+                var reasons = _result.Reasons;
+                return reasons.Count switch
+                {
+                    0 => "",
+                    1 => reasons[0],
+                    _ => reasons[0] + $" 等 {reasons.Count} 项",
+                };
+            }
+        }
+
+        public string ToolTip
+        {
+            get
+            {
+                var lines = new List<string>();
+                if (!string.IsNullOrWhiteSpace(_error)) lines.Add("上次更新失败：" + _error);
+                if (_result != null)
+                {
+                    lines.Add("状态：" + StatusText);
+                    foreach (var reason in _result.Reasons) lines.Add("• " + reason);
+                    if (!string.IsNullOrWhiteSpace(_result.Source)) lines.Add("信息来源：" + _result.Source);
+                }
+                else if (!_checkingRow && !_updatingRow)
+                {
+                    lines.Add("尚未检测。");
+                }
+                return lines.Count == 0 ? StatusText : string.Join("\n", lines);
+            }
+        }
+
+        public void BeginCheck()
+        {
+            _checkingRow = true;
+            _result = null;
+            _error = null;
+            _note = null;
+            NotifyAll();
+        }
+
+        public void ApplyResult(ConfigUpdateCheckResult result)
+        {
+            _checkingRow = false;
+            _error = null;
+            _note = null;
+            _result = result;
+            NotifyAll();
+        }
+
+        public void EndCheck()
+        {
+            if (!_checkingRow) return;
+            _checkingRow = false;
+            NotifyAll();
+        }
+
+        public void BeginUpdate()
+        {
+            _updatingRow = true;
+            _error = null;
+            _note = null;
+            NotifyAll();
+        }
+
+        public void EndUpdate()
+        {
+            if (!_updatingRow) return;
+            _updatingRow = false;
+            NotifyAll();
+        }
+
+        public void EndUpdateFailure(string message)
+        {
+            _updatingRow = false;
+            _error = message;
+            NotifyAll();
+        }
+
+        public void MarkUpdated(SteamConfigUpdateOutcome outcome)
+        {
+            _updatingRow = false;
+            _error = null;
+            _note = $"已更新到 BuildID {outcome.BuildId}，请完全重启 Steam 使新配置生效";
+            _result = new ConfigUpdateCheckResult(PresetId, Name, AppIdText, ConfigUpdateState.UpToDate,
+                Array.Empty<string>(), outcome.BuildId, outcome.Source);
+            NotifyAll();
+        }
+
+        public void SetPageBusy(bool busy)
+        {
+            if (_pageBusy == busy) return;
+            _pageBusy = busy;
+            OnPropertyChanged(nameof(CanUpdate));
+        }
+
+        private static string FirstLine(string text)
+        {
+            var index = text.IndexOfAny(['\r', '\n']);
+            return index < 0 ? text : text[..index];
+        }
+
+        private void NotifyAll()
+        {
+            foreach (var name in new[]
+            {
+                nameof(Result), nameof(StatusText), nameof(StatusGlyph), nameof(StatusBrush),
+                nameof(Subtitle), nameof(ToolTip), nameof(LatestBuildIdText), nameof(UpdateButtonText),
+                nameof(CanUpdate), nameof(HasDetails),
+            })
+                OnPropertyChanged(name);
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+}

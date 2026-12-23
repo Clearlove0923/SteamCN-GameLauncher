@@ -18,3 +18,16 @@
 2026-10-28 本机核对 AppID 4706890、public 分支：ACF 已安装 BuildID 为 26092471，TargetBuildID 为 26236512。远程接口仍返回旧 BuildID 和 Manifest 3646058931896810596；本机缓存返回 BuildID 26236512、Depot 4706891 的 Manifest 5084594620537324499。解析和候选选择必须保留后一组完整数据。
 
 脱敏 ACF 位于 `Tests/ManifestUpdate.Tests/Fixtures/nte-update-pending.acf`；二进制格式固定样本由 `CacheTests.cs` 中的脱敏元数据生成，覆盖三种格式、来源冲突、缺字段、损坏缓存、取消和断网回退。常规测试不访问网络或真实 Steam 目录。
+
+## 配置更新页
+
+左侧导航「配置更新」单独成页，列出所有已保存的自定义预设（不含内置预设）。进入页面自动检测，也可点击「检测配置更新」重新检测。检测只读：不写入 ACF、不创建占位 EXE、不生成备份，只读取各预设对应 `appmanifest_<AppID>.acf`、检查占位 EXE 是否存在，并复用一键更新的 `SteamUpdateInfoResolver` 与 `SteamAutomaticUpdatePlan` 候选决策（包含适用的 Depot 与可执行文件选择规则）。
+
+每行显示以下状态之一：
+
+1. 已是最新：现有 ACF 与最新信息一致（含 StateFlags 已复位为 4、TargetBuildID 为 0、无下载残留、Depot Manifest 一致、占位 EXE 存在），且保存的预设字段与最新信息一致。
+2. 可更新：列出具体原因，包括 BuildID 落后、更新状态未复位（StateFlags、TargetBuildID、DownloadType、待下载字节、暂存区）、Depot Manifest 落后、占位 EXE 不存在，以及一键更新会回写的预设字段（BuildID、Depot 清单、Steam 占位文件名、显示名称、安装目录名）落后于最新信息。
+3. 无法确认：未填写 Steam 路径或 SteamLibrary 路径、缺少配置文件、ACF 的 AppID 不匹配、现有 BuildID 比最新信息还新、目标 BuildID 冲突，或版本信息解析失败（例如网络不可用）。
+4. 不适用：预设不是 Steam 国服模式，或 AppID 无效。
+
+单行「更新」与「一键更新全部」（带确认对话框）调用 `SteamConfigUpdateService`，与「游戏配置」页的一键更新共用写入前版本冲突校验（`SteamManifestUpdateGuard.EnsureWritableAsync`）、ACF 生成（`AcfContentBuilder`）、占位 EXE 创建、覆盖前备份与滚动清理（`ManifestFileService.WriteWithBackupAsync`）及预设回写；任一阶段失败都会停止且不修改原配置文件。更新完成后沿用原有提示，需要完全重启 Steam 使新配置生效。

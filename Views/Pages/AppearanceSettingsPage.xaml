@@ -33,6 +33,7 @@
                                   SelectionChanged="TargetPage_SelectionChanged">
                             <ComboBoxItem Content="首页" Tag="home"/>
                             <ComboBoxItem Content="游戏配置" Tag="game-configuration"/>
+                            <ComboBoxItem Content="配置更新" Tag="config-updates"/>
                             <ComboBoxItem Content="截图" Tag="screenshots"/>
                             <ComboBoxItem Content="外观" Tag="appearance"/>
                             <ComboBoxItem Content="设置" Tag="settings"/>

@@ -1,0 +1,336 @@
+using SteamCNGameLauncher.Models;
+using SteamCNGameLauncher.Services;
+
+internal static class ConfigUpdateTests
+{
+    private const string AppId = "4706890";
+    private const string DepotId = "4706891";
+    private const string LatestBuildId = "26236512";
+    private const string LatestManifest = "5084594620537324499";
+    private const string PendingBuildId = "26092471";
+    private const string PendingManifest = "3646058931896810596";
+
+    public static async Task Run(Action<bool, string> check)
+    {
+        var pending = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nte-update-pending.acf"));
+
+        // ---- SteamManifestUpdateGuard.ReadSnapshot ----
+        var pendingSnapshot = SteamManifestUpdateGuard.ReadSnapshot(pending);
+        check(pendingSnapshot.AppId == AppId && pendingSnapshot.BuildId == PendingBuildId
+            && pendingSnapshot.TargetBuildId == LatestBuildId && pendingSnapshot.StateFlags == "6"
+            && pendingSnapshot.InstalledDepots.Count == 1
+            && pendingSnapshot.InstalledDepots[DepotId] == PendingManifest,
+            "ACF snapshot exposes build evidence and installed depot manifests");
+        var progressSnapshot = SteamManifestUpdateGuard.ReadSnapshot(pending.Replace("\"StateFlags\" \"6\"",
+            "\"StateFlags\" \"6\"\n    \"BytesToDownload\" \"1073741824\"\n    \"BytesDownloaded\" \"536870912\""
+            + "\n    \"StagingSize\" \"4096\"\n    \"DownloadType\" \"4\""));
+        check(progressSnapshot.BytesToDownload == "1073741824" && progressSnapshot.BytesDownloaded == "536870912"
+            && progressSnapshot.StagingSize == "4096" && progressSnapshot.DownloadType == "4",
+            "ACF snapshot exposes download progress fields");
+
+        // ---- SteamAutomaticUpdatePlan ----
+        var options = new SteamAppSelectionOptions();
+        var app = AppInfo();
+        var plan = SteamAutomaticUpdatePlan.Create(new SteamResolvedUpdate(app, "fixture", Array.Empty<string>()), options, "");
+        check(plan.IsSuccess && plan.Depots.Candidates.Single().Depot.Id == DepotId
+            && plan.Depots.Candidates.Single().Manifest == LatestManifest
+            && plan.Executable.Candidate?.Path == "Game.exe",
+            "automatic update plan selects the compatible depot and sole executable");
+        var noManifestPlan = SteamAutomaticUpdatePlan.Create(
+            new SteamResolvedUpdate(AppInfo(manifest: ""), "fixture", Array.Empty<string>()), options, "");
+        check(!noManifestPlan.IsSuccess && noManifestPlan.Errors.Count == 1
+            && noManifestPlan.Errors[0].Contains("没有找到带有可用 public Manifest 的兼容 Depot"),
+            "automatic update plan reports missing depot manifests as an error");
+        var noNamePlan = SteamAutomaticUpdatePlan.Create(
+            new SteamResolvedUpdate(AppInfo(name: "", localizedName: ""), "fixture", Array.Empty<string>()), options, "");
+        check(!noNamePlan.IsSuccess && noNamePlan.Errors.Contains("没有获取到合法的显示名称。"),
+            "automatic update plan reports missing display name with the established message");
+
+        // ---- ConfigUpdateComparer ----
+        var target = TargetPreset();
+        var missing = ConfigUpdateComparer.Compare(target, AppId, null, true, plan, "fixture");
+        check(missing.State == ConfigUpdateState.UpdateAvailable && missing.CanUpdate
+            && missing.LatestBuildId == LatestBuildId && missing.Source == "fixture"
+            && missing.Reasons.SequenceEqual(new[] { "缺少配置文件 appmanifest_4706890.acf" }),
+            "missing ACF is reported as an available update");
+
+        var clean = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(), true, plan, "fixture");
+        check(clean.State == ConfigUpdateState.UpToDate && clean.Reasons.Count == 0 && !clean.CanUpdate,
+            "matching ACF, placeholder and preset report up to date");
+
+        var zeroTarget = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(targetBuildId: "0"), true, plan, "fixture");
+        check(zeroTarget.State == ConfigUpdateState.UpToDate, "zero TargetBuildID is not treated as a conflict");
+
+        var caseInsensitiveExe = TargetPreset();
+        caseInsensitiveExe.ExecutableFileName = "game.EXE";
+        check(ConfigUpdateComparer.Compare(caseInsensitiveExe, AppId, CleanSnapshot(), true, plan, "fixture").State
+            == ConfigUpdateState.UpToDate, "preset executable filename comparison is case-insensitive");
+
+        var pendingResult = ConfigUpdateComparer.Compare(target, AppId, pendingSnapshot, true, plan, "fixture");
+        check(pendingResult.State == ConfigUpdateState.UpdateAvailable
+            && pendingResult.Reasons.Contains($"BuildID {PendingBuildId} → {LatestBuildId}")
+            && pendingResult.Reasons.Any(text => text.StartsWith("更新状态未复位（")
+                && text.Contains($"TargetBuildID={LatestBuildId}") && text.Contains("StateFlags=6"))
+            && pendingResult.Reasons.Contains("1 个 Depot Manifest 落后"),
+            "pending ACF reports build lag, unfinished update state and stale depot manifest");
+
+        var unfinished = ConfigUpdateComparer.Compare(target, AppId,
+            CleanSnapshot(bytesToDownload: "1073741824", bytesDownloaded: "536870912", stagingSize: "4096", downloadType: "4"),
+            true, plan, "fixture");
+        check(unfinished.State == ConfigUpdateState.UpdateAvailable
+            && unfinished.Reasons.SequenceEqual(new[] { "更新状态未复位（待下载 512 MB、暂存区未清空、DownloadType=4）" }),
+            "download residue alone is reported as unfinished update state");
+
+        var noPlaceholder = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(), false, plan, "fixture");
+        check(noPlaceholder.State == ConfigUpdateState.UpdateAvailable
+            && noPlaceholder.Reasons.SequenceEqual(new[] { "占位 EXE 不存在：Game.exe" }),
+            "missing placeholder EXE is reported as an available update");
+
+        var stalePreset = StalePreset();
+        var staleResult = ConfigUpdateComparer.Compare(stalePreset, AppId, CleanSnapshot(), true, plan, "fixture");
+        check(staleResult.State == ConfigUpdateState.UpdateAvailable
+            && staleResult.Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+            && staleResult.Reasons.Contains("预设 Depot 清单将更新")
+            && staleResult.Reasons.Contains("预设 Steam 占位文件名将更新：Old.exe → Game.exe")
+            && staleResult.Reasons.Contains("预设显示名称将更新：旧名称 → 异环")
+            && staleResult.Reasons.Contains("预设安装目录名将更新：OldDir → NTE"),
+            "stale saved preset fields are reported as pending writes");
+
+        var wrongApp = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(appId: "999"), true, plan, "fixture");
+        check(wrongApp.State == ConfigUpdateState.Unconfirmed
+            && wrongApp.Reasons.Single().Contains("AppID（999）不匹配"),
+            "ACF with a different AppID is unconfirmed");
+
+        var conflict = ConfigUpdateComparer.Compare(target, AppId,
+            CleanSnapshot(buildId: PendingBuildId, targetBuildId: "26236511"), true, plan, "fixture");
+        check(conflict.State == ConfigUpdateState.Unconfirmed
+            && conflict.Reasons.Single().Contains("版本信息冲突：Steam 记录的目标 BuildID 为 26236511，最新信息为 26236512。"),
+            "ACF target build conflict is unconfirmed");
+
+        var ahead = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(buildId: "26236513"), true, plan, "fixture");
+        check(ahead.State == ConfigUpdateState.Unconfirmed
+            && ahead.Reasons.Single().Contains("无法确认最新版本：现有 BuildID 为 26236513"),
+            "local build newer than metadata is unconfirmed (no automatic rollback)");
+
+        var invalidTarget = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(targetBuildId: "unknown"), true, plan, "fixture");
+        check(invalidTarget.State == ConfigUpdateState.Unconfirmed
+            && invalidTarget.Reasons.Single().Contains("TargetBuildID 无效"),
+            "invalid TargetBuildID in ACF is unconfirmed");
+
+        var failedPlan = ConfigUpdateComparer.Compare(target, AppId, CleanSnapshot(), true, noManifestPlan, "fixture");
+        check(failedPlan.State == ConfigUpdateState.Unconfirmed && failedPlan.Reasons.SequenceEqual(noManifestPlan.Errors),
+            "failed automatic plan surfaces its errors as unconfirmed");
+
+        // ---- ConfigUpdateCheckService / SteamConfigUpdateService ----
+        var root = Path.Combine(AppContext.BaseDirectory, "config-update-" + Guid.NewGuid().ToString("N"));
+        var steamInstall = Path.Combine(root, "Steam");
+        var library = Path.Combine(root, "Library");
+        var steamapps = Path.Combine(library, "steamapps");
+        var acfPath = Path.Combine(steamapps, $"appmanifest_{AppId}.acf");
+        var placeholderPath = Path.Combine(steamapps, "common", "NTE", "Game.exe");
+        var backups = Path.Combine(root, "backups");
+        Directory.CreateDirectory(steamapps);
+        Directory.CreateDirectory(steamInstall);
+        try
+        {
+            await File.WriteAllTextAsync(acfPath, pending);
+            var settings = new AppSettings
+            {
+                SteamInstallPath = steamInstall,
+                SteamLibraryPath = library,
+                SteamId = "76561198000000000",
+            };
+            var remote = new Fixed(app);
+            var checkService = new ConfigUpdateCheckService(remote);
+
+            var direct = TargetPreset();
+            direct.HomeLaunchModeId = HomeLaunchModeIds.DirectCn;
+            var directResult = await checkService.CheckAsync(direct, settings);
+            check(directResult.State == ConfigUpdateState.NotApplicable, "non Steam-CN launch mode is not applicable");
+            var invalidId = TargetPreset();
+            invalidId.AppId = "abc";
+            var invalidIdResult = await checkService.CheckAsync(invalidId, settings);
+            check(invalidIdResult.State == ConfigUpdateState.NotApplicable, "invalid AppID is not applicable");
+            check(remote.Calls == 0, "not applicable presets never query remote metadata");
+
+            var noSettings = await checkService.CheckAsync(TargetPreset(), new AppSettings());
+            check(noSettings.State == ConfigUpdateState.Unconfirmed
+                && noSettings.Reasons.Single().Contains("未配置 Steam 安装路径"),
+                "missing Steam paths are unconfirmed");
+            var offline = await new ConfigUpdateCheckService(new Failing()).CheckAsync(TargetPreset(), settings);
+            check(offline.State == ConfigUpdateState.Unconfirmed
+                && offline.Reasons.Any(text => text.Contains("fixture failure")),
+                "metadata failure is unconfirmed with diagnostics");
+
+            var detected = await checkService.CheckAsync(stalePreset, settings);
+            check(detected.State == ConfigUpdateState.UpdateAvailable && detected.CanUpdate
+                && detected.LatestBuildId == LatestBuildId && detected.Source == "fixture"
+                && detected.Reasons.Contains($"BuildID {PendingBuildId} → {LatestBuildId}")
+                && detected.Reasons.Any(text => text.StartsWith("更新状态未复位（"))
+                && detected.Reasons.Contains("1 个 Depot Manifest 落后")
+                && detected.Reasons.Contains("占位 EXE 不存在：Game.exe")
+                && detected.Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}"),
+                "check service reports pending ACF, stale preset and missing placeholder");
+            check(!File.Exists(placeholderPath) && await File.ReadAllTextAsync(acfPath) == pending
+                && !Directory.Exists(backups),
+                "detection is read-only: no placeholder, ACF change or backup");
+
+            var reported = new List<ConfigUpdateCheckProgress>();
+            var results = await checkService.CheckAllAsync(new[] { TargetPreset(), stalePreset }, settings,
+                new SyncProgress<ConfigUpdateCheckProgress>(reported.Add));
+            check(results.Count == 2
+                && results[0].State == ConfigUpdateState.UpdateAvailable
+                && !results[0].Reasons.Any(text => text.StartsWith("预设"))
+                && results[1].State == ConfigUpdateState.UpdateAvailable
+                && results[1].Reasons.Contains($"预设 BuildID {PendingBuildId} → {LatestBuildId}")
+                && reported.Count == 2 && reported[1].Completed == 2 && reported[1].Total == 2
+                && reported[1].Result?.PresetId == stalePreset.Id,
+                "check-all reports progress and per-preset results in order");
+
+            try
+            {
+                await checkService.CheckAllAsync(new[] { stalePreset }, settings, null, new CancellationToken(true));
+                check(false, "cancelled check-all must throw");
+            }
+            catch (OperationCanceledException) { check(true, "cancelled check-all stops immediately"); }
+
+            CustomManifestPreset? persisted = null;
+            var updateService = new SteamConfigUpdateService(remote,
+                preset => { persisted = preset; return true; }, backups);
+            var outcome = await updateService.ApplyAsync(stalePreset, settings);
+            var written = await File.ReadAllTextAsync(acfPath);
+            var writtenSnapshot = SteamManifestUpdateGuard.ReadSnapshot(written);
+            check(outcome.Changed && outcome.ExeCreated && outcome.BuildId == LatestBuildId
+                && outcome.DepotIds.SequenceEqual(new[] { DepotId }) && outcome.Source == "fixture"
+                && outcome.BackupPath != null && File.Exists(outcome.BackupPath)
+                && await File.ReadAllTextAsync(outcome.BackupPath) == pending,
+                "update service writes ACF with backup and creates placeholder");
+            check(writtenSnapshot.AppId == AppId && writtenSnapshot.BuildId == LatestBuildId
+                && writtenSnapshot.TargetBuildId == "0" && writtenSnapshot.StateFlags == "4"
+                && writtenSnapshot.InstalledDepots[DepotId] == LatestManifest
+                && writtenSnapshot.BytesToDownload == "0" && writtenSnapshot.StagingSize == "0"
+                && File.Exists(placeholderPath),
+                "written ACF carries the fresh build and depot manifest; placeholder EXE exists");
+            check(persisted != null && persisted.Id == "config-update-test" && persisted.Name == "异环"
+                && persisted.AppId == AppId && persisted.BuildId == LatestBuildId
+                && persisted.DepotId == DepotId && persisted.Manifest == LatestManifest
+                && persisted.SteamDepots.Single().DepotId == DepotId
+                && persisted.SteamDepots.Single().ManifestId == LatestManifest
+                && persisted.GameDisplayName == "异环" && persisted.InstallDir == "NTE"
+                && persisted.ExecutableFileName == "Game.exe" && persisted.Language == "schinese"
+                && persisted.HomeLaunchModeId == HomeLaunchModeIds.SteamCn,
+                "update service persists the refreshed preset fields");
+
+            var recheck = await checkService.CheckAsync(persisted!, settings);
+            check(recheck.State == ConfigUpdateState.UpToDate && recheck.Reasons.Count == 0,
+                "re-check after update reports up to date");
+
+            var conflictLibrary = Path.Combine(root, "conflict");
+            var conflictAcf = Path.Combine(conflictLibrary, "steamapps", $"appmanifest_{AppId}.acf");
+            Directory.CreateDirectory(Path.GetDirectoryName(conflictAcf)!);
+            await File.WriteAllTextAsync(conflictAcf, pending);
+            var conflictSettings = new AppSettings
+            {
+                SteamInstallPath = steamInstall,
+                SteamLibraryPath = conflictLibrary,
+                SteamId = "76561198000000000",
+            };
+            persisted = null;
+            var conflictService = new SteamConfigUpdateService(
+                new Fixed(AppInfo(build: "26236513", manifest: "6000000000000000001")),
+                preset => { persisted = preset; return true; }, Path.Combine(root, "conflict-backups"));
+            try
+            {
+                await conflictService.ApplyAsync(TargetPreset(), conflictSettings);
+                check(false, "conflicting target build must not be written");
+            }
+            catch (SteamAppInfoException)
+            {
+                check(await File.ReadAllTextAsync(conflictAcf) == pending && persisted == null
+                    && !Directory.Exists(Path.Combine(conflictLibrary, "steamapps", "common")),
+                    "conflicting update leaves ACF, preset and game directory untouched");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static SteamAppInfo AppInfo(string build = LatestBuildId, string manifest = LatestManifest,
+        string executable = "Game.exe", string name = "NTE", string localizedName = "异环", string installDir = "NTE") => new(
+        AppId,
+        name,
+        new Dictionary<string, string> { ["schinese"] = localizedName },
+        installDir,
+        new Dictionary<string, string> { ["public"] = build },
+        new[]
+        {
+            new SteamDepotInfo(DepotId, "Base", new SteamPlatformFilter("windows", "64", "schinese"), "0",
+                new Dictionary<string, string> { ["public"] = manifest }),
+        },
+        new[]
+        {
+            new SteamLaunchInfo("0", "", executable, "", "default", new SteamPlatformFilter("windows", "64", "")),
+        })
+    { Source = "fixture" };
+
+    private static CustomManifestPreset TargetPreset() => new()
+    {
+        Id = "config-update-test",
+        Name = "异环",
+        AppId = AppId,
+        DepotId = DepotId,
+        Manifest = LatestManifest,
+        BuildId = LatestBuildId,
+        SteamDepots = new List<SteamDepotConfig> { new() { DepotId = DepotId, ManifestId = LatestManifest } },
+        GameDisplayName = "异环",
+        InstallDir = "NTE",
+        ExecutableFileName = "Game.exe",
+        Language = "schinese",
+        HomeLaunchModeId = HomeLaunchModeIds.SteamCn,
+    };
+
+    private static CustomManifestPreset StalePreset()
+    {
+        var preset = TargetPreset();
+        preset.BuildId = PendingBuildId;
+        preset.DepotId = DepotId;
+        preset.Manifest = PendingManifest;
+        preset.SteamDepots = new List<SteamDepotConfig> { new() { DepotId = DepotId, ManifestId = PendingManifest } };
+        preset.ExecutableFileName = "Old.exe";
+        preset.GameDisplayName = "旧名称";
+        preset.InstallDir = "OldDir";
+        return preset;
+    }
+
+    private static SteamAcfSnapshot CleanSnapshot(string appId = AppId, string buildId = LatestBuildId,
+        string targetBuildId = "", string stateFlags = "4", string manifest = LatestManifest,
+        string bytesToDownload = "0", string bytesDownloaded = "0", string stagingSize = "0",
+        string downloadType = "1") => new(
+        appId, buildId, targetBuildId, stateFlags,
+        new Dictionary<string, string> { [DepotId] = manifest },
+        bytesToDownload, bytesDownloaded, stagingSize, downloadType);
+
+    private sealed class Fixed(SteamAppInfo app) : ISteamAppInfoService
+    {
+        public int Calls { get; private set; }
+
+        public Task<SteamAppInfo> GetAppInfoAsync(string appId, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(app);
+        }
+    }
+
+    private sealed class Failing : ISteamAppInfoService
+    {
+        public Task<SteamAppInfo> GetAppInfoAsync(string appId, CancellationToken cancellationToken = default)
+            => Task.FromException<SteamAppInfo>(new SteamAppInfoException("fixture failure"));
+    }
+
+    private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+}
