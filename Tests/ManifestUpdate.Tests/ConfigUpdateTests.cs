@@ -283,6 +283,83 @@ internal static class ConfigUpdateTests
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+
+        // ---- SteamRestartService ----
+        const string steamExe = @"C:\Steam\steam.exe";
+        static Func<TimeSpan, TimeSpan, CancellationToken, Task<bool>> Wait(bool exited)
+            => (_, _, _) => Task.FromResult(exited);
+
+        var calls = new List<string>();
+        var stages = new List<string>();
+        var restart = new SteamRestartService(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => true,
+            startProcess: (file, args, _) => calls.Add($"{file}|{args}"),
+            waitForExit: Wait(true),
+            resolvedExecutable: steamExe);
+        var restarted = await restart.RestartAsync(@"D:\CustomSteam", new SyncProgress<string>(stages.Add));
+        check(restarted.Status == SteamRestartStatus.Restarted && restarted.IsSuccess
+            && calls.SequenceEqual(new[] { $"{steamExe}|-shutdown", $"{steamExe}|" })
+            && stages.SequenceEqual(new[] { "正在关闭 Steam…", "正在启动 Steam…" }),
+            "restart asks running Steam to shut down, waits for exit, then launches it again");
+
+        calls.Clear();
+        restart = new SteamRestartService(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => false,
+            startProcess: (file, args, _) => calls.Add($"{file}|{args}"),
+            waitForExit: (_, _, _) => throw new Exception("wait must not be called when Steam is not running"),
+            resolvedExecutable: steamExe);
+        var startedDirectly = await restart.RestartAsync("");
+        check(startedDirectly.Status == SteamRestartStatus.Started && startedDirectly.IsSuccess
+            && calls.SequenceEqual(new[] { $"{steamExe}|" }),
+            "restart launches Steam directly when it is not running");
+
+        calls.Clear();
+        restart = new SteamRestartService(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => true,
+            startProcess: (file, args, _) => calls.Add($"{file}|{args}"),
+            waitForExit: Wait(false),
+            resolvedExecutable: steamExe);
+        var timedOut = await restart.RestartAsync("");
+        check(timedOut.Status == SteamRestartStatus.ShutdownTimedOut && !timedOut.IsSuccess
+            && calls.SequenceEqual(new[] { $"{steamExe}|-shutdown" })
+            && timedOut.Message.Contains("没有强制结束"),
+            "restart stops without forcing Steam when shutdown times out");
+
+        calls.Clear();
+        restart = new SteamRestartService(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => true,
+            startProcess: (file, args, _) => calls.Add($"{file}|{args}"),
+            waitForExit: Wait(true),
+            resolvedExecutable: null);
+        var missingExe = await restart.RestartAsync("");
+        check(missingExe.Status == SteamRestartStatus.SteamExecutableMissing && !missingExe.IsSuccess && calls.Count == 0,
+            "restart reports missing steam.exe without touching processes");
+
+        restart = new SteamRestartService(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => true,
+            startProcess: (_, _, _) => throw new InvalidOperationException("boom"),
+            waitForExit: Wait(true),
+            resolvedExecutable: steamExe);
+        var shutdownFailed = await restart.RestartAsync("");
+        check(shutdownFailed.Status == SteamRestartStatus.ShutdownFailed && shutdownFailed.Message.Contains("boom"),
+            "shutdown request failure is reported");
+
+        var startCount = 0;
+        restart = new SteamRestartService(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1), TimeSpan.Zero,
+            isSteamRunning: () => true,
+            startProcess: (_, _, _) => { if (++startCount == 2) throw new InvalidOperationException("boom"); },
+            waitForExit: Wait(true),
+            resolvedExecutable: steamExe);
+        var launchFailed = await restart.RestartAsync("");
+        check(launchFailed.Status == SteamRestartStatus.LaunchFailed && launchFailed.Message.Contains("重新启动失败"),
+            "launch failure after shutdown is reported separately");
+
+        try
+        {
+            await restart.RestartAsync("", null, new CancellationToken(true));
+            check(false, "cancelled restart must throw");
+        }
+        catch (OperationCanceledException) { check(true, "cancelled restart stops before touching processes"); }
     }
 
     private static SteamAppInfo AppInfo(string build = LatestBuildId, string manifest = LatestManifest,

@@ -21,10 +21,13 @@ public sealed partial class ConfigUpdatePage : Page
     private readonly CustomManifestService _customManifestService = CustomManifestService.Instance;
     private readonly ConfigUpdateCheckService _checkService = new();
     private readonly SteamConfigUpdateService _updateService = new();
+    private readonly SteamRestartService _restartService = new();
     private readonly ObservableCollection<ConfigUpdateRow> _rows = [];
 
     private WorkSession? _work;
     private bool _active;
+    private bool _restarting;
+    private string _restartStage = "";
 
     public ConfigUpdatePage()
     {
@@ -53,7 +56,7 @@ public sealed partial class ConfigUpdatePage : Page
         };
     }
 
-    private bool IsBusy => _work != null;
+    private bool IsBusy => _work != null || _restarting;
 
     private void ReloadRows()
     {
@@ -96,11 +99,14 @@ public sealed partial class ConfigUpdatePage : Page
         RefreshButton.IsEnabled = !busy;
         CheckButton.IsEnabled = !busy && _rows.Count > 0;
         UpdateAllButton.IsEnabled = !busy && _rows.Any(row => row.CanUpdate);
+        RestartSteamButton.IsEnabled = !busy;
         foreach (var row in _rows) row.SetPageBusy(busy);
 
         BusyRing.IsActive = busy;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        BusyText.Text = busy ? (_work!.Checking ? "正在检测配置更新…" : "正在更新配置…") : "";
+        BusyText.Text = _restarting
+            ? _restartStage
+            : busy ? (_work!.Checking ? "正在检测配置更新…" : "正在更新配置…") : "";
         UpdateSummary();
     }
 
@@ -213,7 +219,7 @@ public sealed partial class ConfigUpdatePage : Page
         if (notApplicable > 0) parts.Add($"{notApplicable} 个不适用");
         var message = string.Join("，", parts) + "。";
         if (updatable > 0)
-            message += "可点击行内「更新」或右上角「一键更新全部」写入配置，更新后请完全重启 Steam。";
+            message += "可点击行内「更新」或右上角「一键更新全部」写入配置，更新后可直接点击「重启 Steam」使其生效。";
         else if (presetDrift > 0)
             message += "Steam 配置文件均已是最新，可点击行内「更新」同步已保存的预设记录。";
 
@@ -344,17 +350,98 @@ public sealed partial class ConfigUpdatePage : Page
         if (failures.Count == 0)
         {
             if (succeeded > 0)
-                ShowStatus("更新完成", anyConfigChanged
-                    ? $"已更新 {succeeded} 个游戏的配置。请完全重启 Steam 使新配置生效。"
-                    : $"已同步 {succeeded} 个游戏的预设记录（ACF 内容原本已是最新），无需重启 Steam。",
-                    InfoBarSeverity.Success);
+            {
+                if (anyConfigChanged)
+                {
+                    ShowStatus("更新完成",
+                        $"已更新 {succeeded} 个游戏的配置。请完全重启 Steam 使新配置生效（可点击「重启 Steam」）。",
+                        InfoBarSeverity.Success);
+                    await PromptRestartSteamAsync(succeeded);
+                }
+                else
+                {
+                    ShowStatus("更新完成",
+                        $"已同步 {succeeded} 个游戏的预设记录（ACF 内容原本已是最新），无需重启 Steam。",
+                        InfoBarSeverity.Success);
+                }
+            }
         }
         else
         {
             ShowStatus("部分更新未完成",
-                $"成功 {succeeded} 个，失败 {failures.Count} 个：\n" + string.Join("\n", failures),
+                $"成功 {succeeded} 个，失败 {failures.Count} 个：\n" + string.Join("\n", failures)
+                    + (anyConfigChanged ? "\n已更新的配置需完全重启 Steam 后生效（可点击「重启 Steam」）。" : ""),
                 InfoBarSeverity.Warning);
         }
+    }
+
+    /// <summary>写入新的 ACF 后询问是否立即重启 Steam，让新配置生效。</summary>
+    private async Task PromptRestartSteamAsync(int updatedCount)
+    {
+        if (!_active || XamlRoot == null) return;
+        var dialog = new ContentDialog
+        {
+            Title = "更新完成",
+            Content = $"已更新 {updatedCount} 个游戏的 Steam 配置文件。\n\n"
+                + "Steam 需要完全重启后才会重新读取新的 ACF 配置，是否现在重启？",
+            PrimaryButtonText = "立即重启 Steam",
+            CloseButtonText = "稍后",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (!_active) return;
+        await RestartSteamAsync();
+    }
+
+    private async void RestartSteamButton_Click(object sender, RoutedEventArgs e) => await RestartSteamAsync();
+
+    /// <summary>一键重启 Steam：优雅关闭正在运行的 Steam，等待退出后再启动。</summary>
+    private async Task<bool> RestartSteamAsync()
+    {
+        if (_work != null || _restarting) return false;
+        _restarting = true;
+        _restartStage = "正在准备重启 Steam…";
+        StatusBar.IsOpen = false;
+        UpdateButtons();
+
+        var succeeded = false;
+        try
+        {
+            var settings = _settingsService.Load();
+            var progress = new InlineProgress<string>(stage =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_active || !_restarting) return;
+                    _restartStage = stage;
+                    UpdateButtons();
+                });
+            });
+            var result = await _restartService.RestartAsync(settings.SteamInstallPath, progress);
+            succeeded = result.IsSuccess;
+            Log("[配置更新] " + result.Message);
+            if (_active)
+            {
+                if (result.IsSuccess)
+                    ShowStatus("Steam 已重启", result.Message + "已保存的 ACF 配置将在 Steam 启动后生效。", InfoBarSeverity.Success);
+                else
+                    ShowStatus("重启 Steam 未完成", result.Message, InfoBarSeverity.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("[配置更新][错误] 重启 Steam 失败：" + ex);
+            if (_active)
+                ShowStatus("重启 Steam 失败", "重启 Steam 时出现错误：" + ex.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _restarting = false;
+            _restartStage = "";
+            UpdateButtons();
+        }
+        return succeeded;
     }
 
     private async void DetailsRow_Click(object sender, RoutedEventArgs e)
@@ -672,7 +759,7 @@ public sealed partial class ConfigUpdatePage : Page
             _updatingRow = false;
             _error = null;
             _note = outcome.Changed
-                ? $"已更新到 BuildID {outcome.BuildId}，请完全重启 Steam 使新配置生效"
+                ? $"已更新到 BuildID {outcome.BuildId}，请点击「重启 Steam」使其生效"
                 : $"已同步预设记录（BuildID {outcome.BuildId}），ACF 内容原本已是最新，无需重启 Steam";
             _result = new ConfigUpdateCheckResult(PresetId, Name, AppIdText, ConfigUpdateState.UpToDate,
                 Array.Empty<string>(), outcome.BuildId, outcome.Source, outcome.BuildId, Array.Empty<string>());

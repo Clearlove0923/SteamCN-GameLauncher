@@ -33,3 +33,7 @@
 保存在 SteamCN 助手中的预设字段（一键更新会回写的 BuildID、Depot 清单、Steam 占位文件名、显示名称、安装目录名）也会与最新信息比较，但只作为「预设记录落后」单独提示，不影响 Steam 配置是否已是最新的判定；此时行内仍可点击「更新」，只同步预设记录，ACF 内容一致时不重写，也不提示重启 Steam。
 
 单行「更新」与「一键更新全部」（带确认对话框）调用 `SteamConfigUpdateService`，与「游戏配置」页的一键更新共用写入前版本冲突校验（`SteamManifestUpdateGuard.EnsureWritableAsync`）、ACF 生成（`AcfContentBuilder`）、占位 EXE 创建、覆盖前备份与滚动清理（`ManifestFileService.WriteWithBackupAsync`）及预设回写；任一阶段失败都会停止且不修改原配置文件。更新完成后沿用原有提示，需要完全重启 Steam 使新配置生效。
+
+## 一键重启 Steam
+
+配置更新页工具栏提供「重启 Steam」按钮，写入新的 ACF 后更新完成弹窗也会询问是否「立即重启 Steam」；仅同步预设记录时不提示重启。重启由 `SteamRestartService` 执行：先启动 `steam.exe -shutdown` 请求正在运行的 Steam 优雅退出，轮询等待 `steam` 主进程结束（默认最长 30 秒），确认退出后再启动 `steam.exe`，让 Steam 重新读取本机 `appmanifest_*.acf`。不会强制结束 Steam 进程——超时会提示手动从托盘完全退出，避免 Steam 退出时把内存中的旧状态写回覆盖新配置；未在运行 Steam 时直接启动。未找到 `steam.exe` 时提示先在「设置」中配置 Steam 安装路径。
