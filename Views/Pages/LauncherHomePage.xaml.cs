@@ -363,10 +363,10 @@ public sealed partial class LauncherHomePage : Page
         StartGameText.Text = "正在启动";
         try
         {
-            if (_gameUpdatesEnabled && _resourceCheck?.NeedsClient == true)
+            if (_gameUpdatesEnabled && _resourceCheck?.Update is { } update)
             {
-                _resources.OpenLauncher(game.LauncherExePath.Trim());
-                _returnFromLauncher = true;
+                StartGameText.Text = "检查更新";
+                await ShowPatchAsync(update);
                 return;
             }
             var mode = game.HomeLaunchModeId;

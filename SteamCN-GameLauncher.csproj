@@ -12,7 +12,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <Nullable>enable</Nullable>
-    <Version>3.3.0</Version>
+    <Version>3.3.1</Version>
     <Product>Steam国服游戏启动器</Product>
     <AssemblyTitle>Steam国服游戏启动器</AssemblyTitle>
     <Description>在 Steam 库中添加和管理国服游戏的启动配置</Description>
@@ -57,7 +57,8 @@
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
     <PackageReference Include="protobuf-net" Version="3.2.56" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
+    <PackageReference Include="SharpHPatchZ" Version="3.1.1" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <PackageReference Include="SteamKit2" Version="3.4.0" />
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>

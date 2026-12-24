@@ -168,6 +168,7 @@
       "gameBiz": "hk4e_cn",
       "updateBranchUrl": "https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches",
       "updateGameId": "1Z8W5NHUQb",
+      "sophonChunkUrl": "https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/getBuild",
       "sophonPatchUrl": "https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/getPatchBuild",
       "sophonCdn": "https://autopatchcn.yuanshen.com",
       "channel": "1",

@@ -13,6 +13,46 @@ try
     var exe = Path.Combine(root.FullName, "YuanShen.exe");
     if (!SupportedGameRegistry.TryMatch(exe, null, out var match)) throw new Exception("match");
     var progress = new Progress<PatchProgress>();
+    if (args is ["--core-720-730"])
+    {
+        await new GenshinCoreUpgrade().RunAsync(match);
+        return;
+    }
+    if (args is ["--simulate-720-730"] or ["--simulate-720-730", "--cached-index"])
+    {
+        await GenshinSimulation.RunAsync(root, match, args.Length == 2);
+        return;
+    }
+    if (args.Contains("--check-main"))
+    {
+        using var live = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        var source = new PatchSource(match, args[1], args[2], true);
+        var install = new InstallManifest();
+        var blobs = await new GenshinDispatchService(live).ResolveAsync(source,
+            ["game", "zh-cn"], progress, default, install);
+        install.Validate(exe);
+        var test = new PatchPlan(exe, source, [], 0, "game,zh-cn", install);
+        if (args.Contains("--estimate"))
+        {
+            var old = test with { Source = source with { Version = source.Current },
+                Install = new InstallManifest { ChunkUrl = new Uri(install.ChunkUrl + "&tag=" + source.Current) } };
+            long unpack = 0, packed = 0;
+            foreach (string category in new[] { "game", "zh-cn" })
+            {
+                var previous = await new GenshinDispatchService(live).RepairManifestAsync(old, category, default);
+                unpack += previous.Files.Files.Sum(x => x.Size);
+                packed += previous.Files.Files.SelectMany(x => x.Blocks).Sum(x => x.Packed);
+            }
+            var changed = install.Targets.Values.Where(x => x.Delta != null).ToList();
+            var delta = blobs.Values.Sum(x => x.Size);
+            var extra = changed.Sum(x => x.File.Size) + changed.Max(x => x.Delta!.Length);
+            Console.WriteLine($"unpacked={unpack} packed={packed} patches={delta} extra={extra} peak={(unpack+delta+extra)/1073741824d:F2} GiB");
+            return;
+        }
+        var chunk = await new GenshinDispatchService(live).RepairManifestAsync(test, "game", default);
+        Console.WriteLine($"Read-only main: {blobs.Count} blobs, {install.Targets.Count} targets, {chunk.Files.Files.Count} game files");
+        return;
+    }
     if (args.Contains("--read-manifest"))
     {
         var build = JsonSerializer.Deserialize<JsonElement>(Console.In.ReadToEnd());
@@ -53,21 +93,86 @@ try
     using var cancel = new CancellationTokenSource();
     var control = new DownloadControl();
     control.Pause();
-    var pending = downloader.PreDownloadAsync(plan, progress, cancel.Token, control);
+    var pending = downloader.ExecuteAsync(plan, progress, cancel.Token, control);
     if (pending.IsCompleted) throw new Exception("pause");
     cancel.Cancel();
     try { await pending; throw new Exception("cancel"); } catch (OperationCanceledException) { }
     server.Corrupt = true;
-    try { await downloader.PreDownloadAsync(plan, progress, default); throw new Exception("corruption"); }
+    try { await downloader.ExecuteAsync(plan, progress, default); throw new Exception("corruption"); }
     catch (InvalidDataException) { }
     if (Directory.EnumerateFileSystemEntries(plan.Root).Any()) throw new Exception("cleanup");
     server.Corrupt = false;
     server.Partial = true;
-    await downloader.PreDownloadAsync(plan, progress, default);
+    await downloader.ExecuteAsync(plan, progress, default);
     if ((await Prepare()).Bytes != 0 || !server.Resumed || File.ReadAllText(Path.Combine(plan.Root, Fixture.Id)) != "abc"
         || Directory.Exists(Path.Combine(root.FullName, "YuanShen_Data")) || !File.ReadAllText(ini).EndsWith("7.3.0"))
         throw new Exception("cache");
     Console.WriteLine("Pre-download tests passed");
+    var update = (await Check(info with { Version = "7.4.0" })).Update!;
+    try { await downloader.PrepareAsync(exe, update, progress, default); throw new Exception("stale main"); }
+    catch (InvalidDataException) { }
+    server.Main = true;
+    var patch = await downloader.PrepareAsync(exe, update, progress, default);
+    if (patch.Bytes != 0 || patch.Install == null) throw new Exception("cache reuse");
+    foreach (string bad in new[] { "../x", "YuanShen_Data/../x", "YuanShen_Data/x:ads", "config.ini", "YuanShen_Data/con.txt", "YuanShen_Data/Persistent/test" })
+    {
+        try { InstallManifest.Resolve(root.FullName, bad); throw new Exception("unsafe path"); }
+        catch (InvalidDataException) { }
+    }
+    string pkg = Path.Join(root.FullName, "pkg_version");
+    File.WriteAllText(pkg, "old");
+    string staging = Directory.CreateDirectory(Path.Join(root.FullName, "test")).FullName;
+    string replacement = Path.Join(staging, "replacement");
+    File.WriteAllText(replacement, "new");
+    try
+    {
+        GenshinPreDownloader.Commit(root.FullName, staging, [("pkg_version", replacement), ("YuanShen.exe", null)],
+            Path.Join(staging, "missing.ini"));
+        throw new Exception("commit should fail");
+    }
+    catch (FileNotFoundException) { }
+    if (!File.Exists(exe) || File.ReadAllText(pkg) != "old") throw new Exception("rollback");
+    server.CorruptChunk = true;
+    try { await downloader.ExecuteAsync(patch, progress, default); throw new Exception("repair should fail"); }
+    catch (InvalidDataException) { }
+    if (File.ReadAllText(exe) != "" || !File.ReadAllText(ini).EndsWith("7.3.0")) throw new Exception("partial install");
+    if (!File.Exists(Path.Join(plan.Root, Fixture.Id))) throw new Exception("removed cache on failure");
+    server.CorruptChunk = false;
+    await downloader.ExecuteAsync(patch, progress, default);
+    if (File.ReadAllText(exe) != "abc" || File.ReadAllText(pkg) != "abc" ||
+        File.ReadAllText(ini) != "channel=1\nsub_channel=1\ngame_version=7.4.0" ||
+        File.ReadAllText(Path.Join(root.FullName, "Audio_Chinese_pkg_version")) != "abc")
+        throw new Exception("installation");
+    if (File.Exists(Path.Join(plan.Root, Fixture.Id))) throw new Exception("stale cache");
+    Console.WriteLine("Main branch, cache reuse, chunk repair, rollback, path and version tests passed");
+    byte[] hdiff = [.. "HDIFF13&"u8, 0, 3, 3, 0, 0, 0, 1, 0, 0, 0, 3, 0, 2, .. "abc"u8];
+    var blob = new DiffManifest.Blob { Original = "pkg_version", OriginalSize = 3,
+        OriginalMd5 = Fixture.Hash, Id = "fixture", Offset = 1, Length = hdiff.Length };
+    File.WriteAllBytes(Path.Join(plan.Root, blob.Id), [0, .. hdiff, 1]);
+    string patched = Path.Join(staging, "patched");
+    var item = new InstallTarget(new() { Size = 3, Md5 = Fixture.Hash }, blob, 0, "game");
+    if (!await GenshinPreDownloader.TryPatchAsync(plan, item, patched, default) || File.ReadAllText(patched) != "abc")
+        throw new Exception("HDIFF13");
+    using (var compressor = new Compressor())
+    {
+        byte[] content = Enumerable.Repeat((byte)65, 60).ToArray();
+        var packed = compressor.Wrap(content).ToArray();
+        byte[] compressedDiff = [.. "HDIFF13&zstd"u8, 0, 60, 3, 0, 0, 0, 2, 0, 0, 0, 60, (byte)packed.Length, 32, 59, .. packed];
+        File.WriteAllBytes(Path.Join(plan.Root, blob.Id), [0, .. compressedDiff, 1]);
+        blob.Length = compressedDiff.Length;
+        if (!await GenshinPreDownloader.TryPatchAsync(plan, item, patched + "2", default) ||
+            !File.ReadAllBytes(patched + "2").SequenceEqual(content)) throw new Exception("Zstd HDIFF13");
+    }
+    Console.WriteLine("HDIFF13 offset and Zstd tests passed");
+    File.WriteAllText(ini, "channel=1\nsub_channel=1\ngame_version=7.3.0");
+    File.WriteAllText(exe, "old");
+    File.WriteAllText(Path.Join(plan.Root, Fixture.Id), "bad");
+    server.AllowDownload = true;
+    patch = await downloader.PrepareAsync(exe, update, progress, default);
+    if (patch.Bytes != 3) throw new Exception("corrupt cache");
+    await downloader.ExecuteAsync(patch, progress, default);
+    if (File.ReadAllText(exe) != "abc" || !File.ReadAllText(ini).EndsWith("7.4.0")) throw new Exception("main download");
+    Console.WriteLine("Main branch fresh download and corrupt cache replacement passed");
 }
 finally { root.Delete(true); }
 
@@ -80,13 +185,56 @@ sealed class Release(HomeUpdateInfo info) : IHomeContentTransport
 
 sealed class Fixture : HttpMessageHandler
 {
-    const string Hash = "900150983cd24fb0d6963f7d28e17f72";
+    public const string Hash = "900150983cd24fb0d6963f7d28e17f72";
     public const string Id = "1234567890abcdef_" + Hash;
     public string Host = "autopatchcn.yuanshen.com";
-    public bool Corrupt, Partial, Resumed;
+    public bool AllowDownload, Main, CorruptChunk, Corrupt, Partial, Resumed;
+    private HttpResponseMessage Formal(string path)
+    {
+        static HttpResponseMessage Json(object data) => new() { Content = JsonContent.Create(new { retcode = 0, data }) };
+        if (path.EndsWith("getGameBranches"))
+            return Json(new { game_branches = new[] { new { game = new { id = "1Z8W5NHUQb", biz = "hk4e_cn" },
+                main = new { tag = "7.4.0", diff_tags = new[] { "7.3.0" }, branch = "main", package_id = "fake", password = "fixture" } } } });
+        using var compressor = new Compressor();
+        var block = compressor.Wrap("abc"u8).ToArray();
+        if (path.Contains("/chunks/")) return new() { Content = new ByteArrayContent(CorruptChunk ? [1] : block) };
+        bool repair = path.EndsWith("getBuild") || path.Contains("manifest_repair");
+        var files = new Dictionary<string, byte[]>();
+        var manifests = new[] { "game", "zh-cn" }.Select(category =>
+        {
+            string name = category == "game" ? "YuanShen.exe" : "Audio_Chinese_pkg_version";
+            using var stream = new MemoryStream();
+            if (repair)
+                Serializer.Serialize(stream, new ChunkManifest { Files = [new() { Path = "pkg_version", Size = 3, Md5 = Hash,
+                    Blocks = [new() { Id = Id, Md5 = Hash, Size = 3, Packed = block.Length,
+                        PackedMd5 = Convert.ToHexString(MD5.HashData(block)) }] }] });
+            else
+            {
+                var manifest = new DiffManifest { Files = [new() { Path = name, Size = 3, Md5 = Hash,
+                    Deltas = [new() { Tag = "7.3.0", File = new() { Id = Id, Size = 3, Md5 = Hash, Length = 3 } }] }] };
+                if (category == "game") manifest.Files.Add(new() { Path = "pkg_version", Size = 3, Md5 = Hash });
+                Serializer.Serialize(stream, manifest);
+            }
+            byte[] raw = stream.ToArray();
+            string id = "manifest_" + (repair ? "repair" : "patch") + category;
+            files[id] = compressor.Wrap(raw).ToArray();
+            return new { matching_field = category,
+                manifest = new { id, compressed_size = files[id].Length.ToString(), uncompressed_size = raw.Length.ToString(),
+                    checksum = Convert.ToHexString(MD5.HashData(raw)) },
+                manifest_download = new { url_prefix = $"https://{Host}/client_app/sophon/manifests/a", encryption = 0 },
+                diff_download = new { url_prefix = $"https://{Host}/client_app/sophon/diffs/a", encryption = 0 },
+                chunk_download = new { url_prefix = $"https://{Host}/client_app/sophon/chunks/a", encryption = 0 } };
+        }).ToArray();
+        if (path.Contains("/manifests/")) return new() { Content = new ByteArrayContent(files[Path.GetFileName(path)]) };
+        if (path.Contains("/diffs/")) return AllowDownload ? new() { Content = new StringContent("abc") }
+            : throw new Exception("downloaded cached patch");
+        return Json(new { tag = "7.4.0", manifests });
+    }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         string path = request.RequestUri!.AbsolutePath;
+        if (Main) return Task.FromResult(Formal(path));
         var row = new { game = new { id = "1Z8W5NHUQb", biz = "hk4e_cn" }, main = new { tag = "7.3.0" },
             pre_download = new { tag = "7.4.0", diff_tags = new[] { "7.3.0" }, branch = "predownload", package_id = "fake", password = "fixture" } };
         using var stream = new MemoryStream();

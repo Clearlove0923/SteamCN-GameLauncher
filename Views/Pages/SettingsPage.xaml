@@ -273,7 +273,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="6">
                         <TextBlock Text="游戏更新与预下载" FontSize="16" FontWeight="SemiBold"/>
-                        <TextBlock Text="目前支持原神国服。遇到更新问题时可关闭，首页将跳过版本检查，按原来的方式启动游戏。"
+                        <TextBlock Text="支持原神国服版本检测、预下载与自主安装（实验性）。关闭后跳过版本检查，按原来的方式启动游戏。"
                                    FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    TextWrapping="Wrap"/>
                     </StackPanel>

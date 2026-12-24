@@ -4,8 +4,11 @@ using SteamCNGameLauncher.Services.Home;
 
 namespace SteamCNGameLauncher.Services.GameUpdate;
 
-internal record ResourceCheck(string Message, bool NeedsClient = false, PatchSource? Source = null);
-internal record PatchSource(SupportedGameRegistry.Match Match, string Current, string Version);
+internal record ResourceCheck(string Message, PatchSource? Update = null, PatchSource? Source = null)
+{
+    public bool NeedsClient => Update != null;
+}
+internal record PatchSource(SupportedGameRegistry.Match Match, string Current, string Version, bool IsUpdate = false);
 
 internal interface IResourceService
 {
@@ -49,7 +52,7 @@ internal sealed class GenshinResourceService : IResourceService
             response.ProviderId != request.ProviderId || response.Errors.Count != 0 ||
             !Version.TryParse(info?.Version, out var latest) || latest.Build < 0 || latest.Revision >= 0)
             return unknown;
-        if (latest > local) return new ResourceCheck($"本体 {local} → {latest}，请打开官方启动器更新。", true);
+        if (latest > local) return new ResourceCheck($"本体 {local} → {latest}，点击「更新游戏」检查安装方案。", new(match, local.ToString(), latest.ToString(), true));
         if (latest < local) return new ResourceCheck("本地版本高于正式分支，请核对渠道。");
         if (Version.TryParse(info!.PreDownloadVersion, out var pre) && pre > latest && pre.Build >= 0 && pre.Revision < 0)
             return new ResourceCheck($"{pre} 已开放预下载，仍可启动 {local}。",

@@ -11,18 +11,25 @@ public sealed partial class LauncherHomePage
 
     private static readonly GenshinPreDownloader PreDownloader = new(PatchClient);
 
-    private async void PreDownload_Click(object sender, RoutedEventArgs args) => await ShowPreDownloadAsync();
-
-    private async Task ShowPreDownloadAsync()
+    private async void PreDownload_Click(object sender, RoutedEventArgs args)
     {
-        if (!_gameUpdatesEnabled || _currentGame is not { } game || _resourceCheck?.Source is not { } source || _resourceCancellation != null) return;
+        if (_resourceCheck?.Source is { } source) await ShowPatchAsync(source);
+    }
+
+    private async Task ShowPatchAsync(PatchSource source)
+    {
+        if (!_gameUpdatesEnabled || _currentGame is not { } game) return;
+        bool update = source.IsUpdate;
+        bool useOfficial = false;
+        string action = update ? "更新" : "预下载";
         PatchPlan? plan = null;
         var control = new DownloadControl();
         var bar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = true };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "正在核对本地文件和官方清单…" };
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = "原神国服预下载（实验性）", PrimaryButtonText = "开始预下载",
+            XamlRoot = XamlRoot, Title = $"原神国服{action}（实验性）",
+            PrimaryButtonText = update ? "下载并安装" : "开始预下载",
             IsPrimaryButtonEnabled = false, CloseButtonText = "取消", Content = new StackPanel { Spacing = 12, Children = { status, bar } }
         };
         using var cancellation = new CancellationTokenSource();
@@ -38,11 +45,13 @@ public sealed partial class LauncherHomePage
                         status.Text = $"{p.Stage}  {Math.Min(p.Done + 1, p.Total)} / {p.Total}";
                 });
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
-                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                timeout.CancelAfter(TimeSpan.FromMinutes(update ? 30 : 3));
                 plan = await Task.Run(() => PreDownloader.PrepareAsync(exe, source, progress, timeout.Token));
-                ready = plan.Files.Count == 0;
-                status.Text = ready ? "预下载缓存已就绪，版本开放后请通过官方启动器更新。" :
-                    $"预下载 {source.Version}，共 {plan.Files.Count} 个文件，下载量 {plan.Bytes / 1048576d:F2} MiB。仅缓存差分文件，请勿同时运行官方更新。正式安装时官方启动器可能重新下载。";
+                ready = !update && plan.Files.Count == 0;
+                status.Text = plan.Install is { } install
+                    ? $"{source.Current} → {source.Version}\n还需下载 {plan.Bytes / 1048576d:F2} MiB，预计额外占用 {(plan.Bytes + install.Space) / 1073741824d:F2} GiB。\n将复用已校验的预下载文件，修复损坏的文件可能需要额外下载。请退出游戏和官方启动器，替换文件时请勿关机。"
+                    : ready ? "缓存已就绪，版本开放后可在此安装。" :
+                    $"预下载 {source.Version}，共 {plan.Files.Count} 个文件，下载量 {plan.Bytes / 1048576d:F2} MiB。仅缓存差分文件，请勿同时运行官方更新。";
                 dialog.IsPrimaryButtonEnabled = !ready && !cancellation.IsCancellationRequested;
                 if (ready) dialog.PrimaryButtonText = "";
             }
@@ -50,11 +59,11 @@ public sealed partial class LauncherHomePage
             {
                 status.Text = cancellation.IsCancellationRequested ? "已取消检查。" : "清单检查超时，请稍后重试。";
             }
-            catch (HttpRequestException) { status.Text = "官方预下载服务暂不可用，请稍后重试。"; }
-            catch (Exception ex) { status.Text = "未能核实预下载清单。" + ex.Message; }
+            catch (HttpRequestException) { status.Text = "官方资源服务暂不可用，请稍后重试。"; }
+            catch (Exception ex) { status.Text = "未能核实资源清单。" + ex.Message; }
             finally
             {
-                dialog.SecondaryButtonText = "";
+                dialog.SecondaryButtonText = update ? "打开官方启动器" : "";
                 busy = false;
                 bar.Visibility = Visibility.Collapsed;
                 dialog.CloseButtonText = "关闭";
@@ -62,6 +71,11 @@ public sealed partial class LauncherHomePage
         };
         dialog.SecondaryButtonClick += (_, e) =>
         {
+            if (!busy && update)
+            {
+                useOfficial = true;
+                return;
+            }
             e.Cancel = true;
             if (control.Paused)
             {
@@ -93,7 +107,7 @@ public sealed partial class LauncherHomePage
             attempted = busy = true;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.CloseButtonText = "取消";
-            dialog.SecondaryButtonText = "暂停";
+            dialog.SecondaryButtonText = plan.Bytes > 0 ? "暂停" : "";
             bar.Visibility = Visibility.Visible;
             bar.IsIndeterminate = true;
             status.Text = "正在准备下载…";
@@ -112,18 +126,20 @@ public sealed partial class LauncherHomePage
             });
             try
             {
-                await Task.Run(() => PreDownloader.PreDownloadAsync(plan, progress, cancellation.Token, control));
+                await Task.Run(() => PreDownloader.ExecuteAsync(plan, progress, cancellation.Token, control));
                 ready = true;
-                status.Text = $"已缓存 {plan.Files.Count} 个差分文件，版本开放后请通过官方启动器更新。";
+                status.Text = update ? $"已安装 {source.Version}，关闭后将重新检查版本。" :
+                    $"已缓存 {plan.Files.Count} 个差分文件，版本开放后可在此安装。";
             }
             catch (OperationCanceledException)
             {
                 status.Text = cancellation.IsCancellationRequested ? "已取消，已校验的完整文件会保留。" : "请求超时，请重新检查清单。";
             }
-            catch (Exception ex) { status.Text = "未完成预下载。" + ex.Message; }
+            catch (HttpRequestException) { status.Text = "下载失败，请检查网络后重试。"; }
+            catch (Exception ex) { status.Text = $"未完成{action}。" + ex.Message; }
             finally
             {
-                dialog.SecondaryButtonText = "";
+                dialog.SecondaryButtonText = update && !ready ? "打开官方启动器" : "";
                 busy = false;
                 bar.Visibility = Visibility.Collapsed;
                 dialog.CloseButtonText = "关闭";
@@ -131,10 +147,17 @@ public sealed partial class LauncherHomePage
         };
         try { await dialog.ShowAsync(); }
         finally { Unloaded -= CancelOnUnload; }
-        if (ready && _currentGame == game && _resourceCheck?.Source == source)
+        if (_currentGame != game) return;
+        if (useOfficial)
+        {
+            _resources.OpenLauncher(game.LauncherExePath.Trim());
+            _returnFromLauncher = true;
+        }
+        else if (ready && update) RefreshResources(true);
+        else if (ready && _resourceCheck?.Source == source)
         {
             PreDownloadButton.Content = "重新校验";
-            ShowResourceNotice($"{source.Version} 差分文件已缓存，正式安装由官方启动器完成。");
+            ShowResourceNotice($"{source.Version} 差分文件已缓存，版本开放后可在此安装。");
         }
     }
 }

@@ -109,7 +109,7 @@ internal sealed partial class GenshinPreDownloader
                     throw new InvalidDataException("差分文件 MD5 校验失败。");
                 await output.DisposeAsync();
                 ct.ThrowIfCancellationRequested();
-                File.Move(path, EnsureSafe(plan.Root, file.Relative));
+                File.Move(path, EnsureSafe(plan.Root, file.Relative), file.ReplaceInvalid);
             }
             finally { ArrayPool<byte>.Shared.Return(buffer); }
         });

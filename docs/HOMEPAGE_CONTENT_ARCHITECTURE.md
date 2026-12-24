@@ -245,8 +245,14 @@ SteamCN 内置适配游戏统一使用中国大陆来源。EXE 别名、安装�
 
 Windows 国服正式渠道（zh-cn，YuanShen.exe，channel 与 sub_channel 都为 1）。2026-12-23 核对 [HoYoPlay 正式分支](https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches?launcher_id=jGHBHlcOq1&language=zh-cn) 和 Sophon getPatchBuild。接口为厂商内部接口，可能变化。测试样本见 python/tests/test_game_release.py 和 Tests/GameResource.Tests/Program.cs。
 
-POST /v1/game-release 使用 v1 首页 envelope，providerId 为 game-release。Python 按配置的 game ID 和 biz 选择唯一分支，按游戏合并请求并缓存成功结果 60 秒。content.updateInfo.version 表示正式 main.tag，新增的可空字符串 preDownloadVersion 仅表示高于正式版的 pre_download.tag。无预下载或字段异常时该字段为空。预下载不改变启动方式，只有本体低于正式版时主按钮才切换到“更新游戏”，由用户指定的官方启动器完成正式安装。原神自行处理进入游戏后的热更新，无需第三方调度配置。
+POST /v1/game-release 使用 v1 首页 envelope，providerId 为 game-release。Python 按配置的 game ID 和 biz 选择唯一分支，按游戏合并请求并缓存成功结果 60 秒。content.updateInfo.version 表示正式 main.tag，新增的可空字符串 preDownloadVersion 仅表示高于正式版的 pre_download.tag。无预下载或字段异常时该字段为空。预下载不改变启动方式，只有本体低于正式版时主按钮才切换到“更新游戏”，用户可确认下载并安装（实验性），也可打开指定的官方启动器。原神自行处理进入游戏后的热更新，无需第三方调度配置。
 
 点击预下载后 C# 重新核对官方分支和 diff_tags，使用官方预下载分支参数请求 Sophon 差分清单。只处理配置中指定的官方 HTTPS CDN，限定清单大小，校验解压后的 MD5，按当前版本和已安装语音包筛选并去重。确认后并发下载，校验完成的文件放入游戏根目录 ldiff，保留已校验的完整文件供重试。任务内支持暂停及 Range 续传，取消时清理未完成的临时文件。不会修改 config.ini、已安装文件或 Persistent。无适用差分、清单异常或语音包无法识别时使用启动设置中的“打开官方启动器”。请勿同时运行两个更新任务。
+
+正式更新由 C# 再次确认 main.tag、diff_tags 与 getPatchBuild 返回的版本。仅当官方提供本地版本对应的差分时才允许自主安装。复用 ldiff 中匹配的完整文件，补下载缺失或损坏的包。安装时校验本体及已安装语音的目标文件，按补丁偏移和长度复制新文件或使用 SharpHPatchZ 处理 HDIFF13。缺失或不匹配的源文件可按需使用 getBuild 目标清单，通过官方 CDN 获取 Zstd 分块并校验修复。不会访问游戏内实时调度服务，也不修改 YuanShen_Data/Persistent。
+
+新版文件先写入同盘临时目录，预留差分包、变更文件和补丁切片空间。修复可能需要额外下载和空间。校验通过后才进入不可取消的替换阶段，只移除清单中与旧校验值匹配的废弃文件，最后更新 config.ini 的 game_version。替换失败按逆序尝试回滚。意外断电或回滚失败留下 pending 标记时，保留备份并提示通过官方启动器修复。当前不处理无适配差分的跨版升级、独立渠道 SDK 或插件升级。
+
+2026-12-24 只读核对正式 7.3.0 对 7.2.0、7.1.0 的本体及中文语音差分清单和本体 getBuild 清单。GameResource.Tests 默认使用模拟响应和临时目录。可单独传入 --check-main 旧版本 正式版本进行只读联网检查。独立目录实测从 7.2.0 升级到 7.3.0 的主程序和资源索引，并使用官方分块补齐其他核心文件，45 个目标文件通过独立校验。尚未验证整套游戏资源升级和登录。
 
 本次官方分支未开放预下载。只读验证了正式 7.3.0 对 7.2.0 的历史差分清单（游戏、中文、日文），预下载分支使用模拟响应测试。ldiff 路径参考 [Starward 的 Sophon 缓存处理](https://github.com/Scighost/Starward/blob/7970990a251f7dfffe3920204dda12beaa3dbf5e/src/Starward.GameInstall/Step/ChunkStepBase.cs)。尚未确认官方启动器复用缓存，正式更新时可能重新下载。

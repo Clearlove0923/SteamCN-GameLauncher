@@ -8,11 +8,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="protobuf-net" Version="3.2.56" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
+    <PackageReference Include="SharpHPatchZ" Version="3.1.1" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <Compile Include="../../Services/GameUpdate/GenshinResourceService.cs" />
     <Compile Include="../../Services/GameUpdate/GenshinPreDownloader.cs" />
     <Compile Include="../../Services/GameUpdate/GenshinDownload.cs" />
     <Compile Include="../../Services/GameUpdate/GenshinDispatchService.cs" />
+    <Compile Include="../../Services/GameUpdate/GenshinInstall*.cs" />
     <Compile Include="../../Services/Home/IHomeContentTransport.cs;../../Services/Home/HttpHomeContentTransport.cs;../../Services/Home/HomeContentJson.cs" />
     <Compile Include="../../Models/Home/HomeContentContracts.cs;../../Models/Home/GameScreenshotPathContracts.cs;../../Models/Home/SupportedGameRegistry.cs" />
     <EmbeddedResource Include="../../python/home_content/game_sources.json" LogicalName="SteamCNGameLauncher.Config.home-content-sources.json" />
