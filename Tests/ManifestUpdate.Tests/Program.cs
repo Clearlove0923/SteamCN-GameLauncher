@@ -151,5 +151,6 @@ finally
 }
 
 await ConfigUpdateTests.Run(Check);
+await DownloadCacheTests.Run(Check);
 
 Console.WriteLine($"All {checks} checks passed.");

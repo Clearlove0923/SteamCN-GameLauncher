@@ -27,3 +27,12 @@
 4. 「一键检测并更新」重新读取列表并检测。用户确认后逐个更新，可选择「仅更新」。使用与游戏配置页相同的候选选择、版本校验和备份服务。保存预设失败时尝试恢复原始 ACF 和清理本次新建的空占位文件。若发现外部已修改 ACF，不覆盖外部修改。批量任务部分失败时保留其他成功项并汇总，不自动重启。
 5. 选择「更新并重启 Steam」且全部目标成功、ACF 确有写入时才请求重启。检测到已配置的游戏进程时暂缓。重启使用 steam.exe -shutdown，最多等待 30 秒，不强杀进程。在同一页面会话中，退出后复查本次写入的 ACF，发现变化仍启动 Steam 并提示重新检测。
 6. 本页不下载游戏资源，不修改原神预下载缓存或「游戏更新与预下载」开关。
+
+## 下载缓存清理
+
+1. 在「配置更新」中点击「清理下载缓存」。范围限定为已保存、非内置、使用「Steam 玩国服」且 AppID 有效的游戏，重复 AppID 只列一次。扫描 `steamapps\downloading\<AppID>`、`steamapps\temp\<AppID>` 和 `steamapps\appmanifest_<AppID>.acf`。
+2. 发现可操作项目且 Steam 正在运行时，用户可以取消或同意调用 `steam.exe -shutdown`。检测到已配置游戏正在运行、退出失败或 30 秒超时会停止，不强杀进程。退出后重新扫描，执行时复查 Steam 进程。取消后不会自动启动 Steam，可使用页面的「重启 Steam」。
+3. 删除缓存与复位 ACF 独立选择，默认均不勾选。仅有异常 ACF 时也可单独复位。下载状态异常、状态未知、版本冲突或缓存近 30 分钟内有写入时要求再次确认。正常 ACF 对应的旧缓存标为疑似残留。这些是本机线索，无法确认用户是否打算续传。删除缓存不能通过 ACF 备份恢复。
+4. 清理前重新检查已保存游戏、路径、重解析点、ACF 内容、缓存大小、文件数和最近写入时间，状态变化时跳过。同一游戏的缓存删除失败时跳过关联复位。仅处理勾选条目，汇总删除数量、释放空间、复位结果与失败原因。
+5. 配置检测和复位共用下载状态判断，包括非零 TargetBuildID、非 4 的 StateFlags、待下载字节数大于已下载字节数、StagingSize 大于 0 或 DownloadType=4。在线检测以最新版本为准，离线复位以保存的 BuildID 为准，缺失时用本机 BuildID。无效或冲突的版本跳过复位，请先检测配置。
+6. 写入前复核 ACF 快照，备份并原子替换。只修改顶层 AppState 已有字段，将 StateFlags 设为 4、DownloadType 设为 1，将 TargetBuildID、BytesToDownload、BytesDownloaded、StagingSize、BytesToStage、BytesStaged、UpdateResult 设为 0。保留 BuildID、InstalledDepots、排版和注释。成功后可选择立即启动 Steam，并复查写入内容。

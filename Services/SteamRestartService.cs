@@ -104,29 +104,8 @@ public sealed class SteamRestartService
 
         if (wasRunning)
         {
-            progress?.Report("正在关闭 Steam…");
-            try
-            {
-                _startProcess(steamExe, "-shutdown", workingDirectory);
-            }
-            catch (Exception ex)
-            {
-                return new(SteamRestartStatus.ShutdownFailed, "无法请求 Steam 退出：" + ex.Message);
-            }
-
-            bool exited;
-            try
-            {
-                exited = await _waitForExit(_shutdownTimeout, _pollInterval, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { throw; }
-
-            if (!exited)
-                return new(SteamRestartStatus.ShutdownTimedOut,
-                    $"Steam 未在 {Math.Max(1, (int)_shutdownTimeout.TotalSeconds)} 秒内完全退出，请手动从托盘退出 Steam 后再试。本次没有强制结束 Steam 进程。");
-
-            if (_settleDelay > TimeSpan.Zero)
-                await Task.Delay(_settleDelay, cancellationToken).ConfigureAwait(false);
+            var error = await RequestExitAsync(steamExe, progress, cancellationToken).ConfigureAwait(false);
+            if (error != null) return error;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -172,7 +151,50 @@ public sealed class SteamRestartService
         return File.Exists(detectedExe) ? detectedExe : null;
     }
 
-    private static bool IsSteamRunningCore()
+    public bool IsRunning() => _isSteamRunning();
+
+    // 成功或已退出返回 null。清理流程在用户确认后只退出，不立即重新启动。
+    public async Task<SteamRestartResult?> ExitAsync(string? installPath, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_isSteamRunning()) return null;
+        var exe = _resolveExecutable(installPath);
+        if (string.IsNullOrWhiteSpace(exe))
+            return new(SteamRestartStatus.SteamExecutableMissing, "找不到 steam.exe，请手动退出 Steam。");
+        return await RequestExitAsync(exe, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SteamRestartResult?> RequestExitAsync(string steamExe, IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        var workingDirectory = Path.GetDirectoryName(steamExe);
+        progress?.Report("正在关闭 Steam…");
+        try
+        {
+            _startProcess(steamExe, "-shutdown", workingDirectory);
+        }
+        catch (Exception ex)
+        {
+            return new(SteamRestartStatus.ShutdownFailed, "无法请求 Steam 退出：" + ex.Message);
+        }
+
+        bool exited;
+        try
+        {
+            exited = await _waitForExit(_shutdownTimeout, _pollInterval, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+
+        if (!exited)
+            return new(SteamRestartStatus.ShutdownTimedOut,
+                $"Steam 未在 {Math.Max(1, (int)_shutdownTimeout.TotalSeconds)} 秒内完全退出，请手动从托盘退出 Steam 后再试。本次没有强制结束 Steam 进程。");
+
+        if (_settleDelay > TimeSpan.Zero)
+            await Task.Delay(_settleDelay, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
+    internal static bool IsSteamRunningCore()
     {
         var processes = Process.GetProcessesByName("steam");
         try { return processes.Length > 0; }

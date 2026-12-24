@@ -224,29 +224,11 @@ public static class ConfigUpdateComparer
                 reasons.Add($"BuildID {localBuildText} → {latestBuildText}");
             }
 
-            var repairParts = new List<string>();
-            var targetText = snapshot.TargetBuildId.Trim();
-            if (targetText.Length > 0 && targetText != "0")
-            {
-                if (!ulong.TryParse(targetText, NumberStyles.None, CultureInfo.InvariantCulture, out var targetBuild))
-                    return Result(ConfigUpdateState.Unconfirmed, new[] { "现有 ACF 的 TargetBuildID 无效，无法安全比较版本。" });
-                if (targetBuild != latestBuild)
-                    return Result(ConfigUpdateState.Unconfirmed, new[]
-                    {
-                        $"版本信息冲突：Steam 记录的目标 BuildID 为 {targetBuild}，最新信息为 {latestBuild}。",
-                    });
-                repairParts.Add($"TargetBuildID={targetText}");
-            }
-
-            var flags = snapshot.StateFlags.Trim();
-            if (flags.Length > 0 && !string.Equals(flags, "4", StringComparison.Ordinal))
-                repairParts.Add($"StateFlags={flags}");
-            var pending = ParseNonNegative(snapshot.BytesToDownload) - ParseNonNegative(snapshot.BytesDownloaded);
-            if (pending > 0) repairParts.Add($"待下载 {FormatBytes(pending)}");
-            if (ParseNonNegative(snapshot.StagingSize) > 0) repairParts.Add("暂存区未清空");
-            if (string.Equals(snapshot.DownloadType.Trim(), "4", StringComparison.Ordinal)) repairParts.Add("DownloadType=4");
-            if (repairParts.Count > 0)
-                reasons.Add($"更新状态未复位（{string.Join("、", repairParts)}）");
+            var download = SteamDownloadState.Analyze(snapshot, latestBuild);
+            if (download.Conflict != null)
+                return Result(ConfigUpdateState.Unconfirmed, new[] { download.Conflict });
+            if (download.NeedsRepair)
+                reasons.Add($"更新状态未复位（{string.Join("、", download.Reasons)}）");
 
             var drifted = CountDepotDrift(snapshot.InstalledDepots, plan.Depots.Candidates);
             if (drifted > 0) reasons.Add($"{drifted} 个 Depot Manifest 落后");
@@ -316,15 +298,4 @@ public static class ConfigUpdateComparer
         value.Length > 0 && SteamPathValidator.TryValidate(value, out _, requireExe: true)
             ? SteamPathValidator.Normalize(value)
             : value;
-
-    private static ulong ParseNonNegative(string? value) =>
-        ulong.TryParse((value ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
-
-    private static string FormatBytes(ulong bytes)
-    {
-        if (bytes >= 1024UL * 1024 * 1024) return $"{bytes / (1024d * 1024 * 1024):0.##} GB";
-        if (bytes >= 1024UL * 1024) return $"{bytes / (1024d * 1024):0.##} MB";
-        if (bytes >= 1024UL) return $"{bytes / 1024d:0.##} KB";
-        return $"{bytes} B";
-    }
 }
