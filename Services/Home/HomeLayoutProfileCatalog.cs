@@ -15,7 +15,7 @@ public sealed class HomeLayoutProfileCatalog
                 NewsWidth: 576,
                 NewsHeight: 425,
                 NewsHeroHeight: 261.5,
-                NewsLeft: 90,
+                NewsLeft: 48,
                 NewsBottom: 76,
                 LaunchRight: 90,
                 LaunchBottom: 90,

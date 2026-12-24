@@ -54,6 +54,10 @@ Name: "{app}\GameTime"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{app}\HomeCache"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{app}\HomeState"; Permissions: users-modify; Flags: uninsneveruninstall
 
+[InstallDelete]
+; Remove only the obsolete bundled executable on in-place upgrades.
+Type: files; Name: "{app}\python-runtime\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v7.1.exe"
+
 [Files]
 ; Runtime data must never enter the installer, even if a publish source contains it.
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.log,\GameTime\*,\HomeCache\*,\HomeState\*"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -90,6 +90,25 @@ var stable = CnbReleasePageParser.Parse(html, false);
 Check(stable.TagName == "v3.1.2", "CNB excludes drafts/prereleases and ignores unrelated HTML links");
 Check(stable.Body == "## 更新功能\n- 窗口\n## 修复 Bug\n- 来源", "CNB preserves complete UTF-8 release notes");
 Check(CnbReleasePageParser.Parse(html, true).TagName == "v3.2.0-beta.1", "CNB beta option selects public prerelease");
+var githubPreview = JsonSerializer.Deserialize<GitHubReleaseInfo>(
+    """{"tag_name":"v3.3.1","draft":false,"prerelease":true}""")!;
+var cnbPreview = CnbReleasePageParser.Parse(html.Replace("v3.2.0-beta.1", "v3.3.1"), true);
+foreach (var preview in new[] { githubPreview, cnbPreview })
+{
+    Check(preview.Prerelease && !ReleaseVersionComparer.IsNewer(preview.TagName, "v3.3.1 (Beta 1)", preview.Prerelease),
+        "numeric preview tag never re-prompts the installed beta");
+    Check(!ReleaseVersionComparer.IsNewer(preview.TagName, "v3.3.1 (Release)", preview.Prerelease),
+        "numeric preview cannot replace stable with the same version");
+    Check(ReleaseVersionComparer.IsNewer(preview.TagName, "v3.3.0 (Release)", preview.Prerelease),
+        "newer numeric preview reaches opted-in stable users");
+}
+Check(ReleaseVersionComparer.IsNewer("v3.3.2", "v3.3.1 (Beta 1)", true),
+    "new numeric preview replaces previous beta");
+Check(ReleaseVersionComparer.IsNewer("v3.3.1", "v3.3.1 (Beta 1)", false),
+    "stable promotion of a numeric preview remains detectable");
+Check(!ReleaseVersionComparer.IsNewer("v3.3.1-beta.1", "v3.3.1 (Beta 1)", true)
+    && ReleaseVersionComparer.IsNewer("v3.3.1-beta.2", "v3.3.1 (Beta 1)", true),
+    "explicit preview sequence is still respected");
 try { CnbReleasePageParser.Parse("<html>login required</html>", false); throw new Exception("accepted missing data"); }
 catch (InvalidDataException) { Check(true, "missing public page data fails instead of claiming no updates"); }
 
@@ -134,6 +153,63 @@ finally
     Directory.Delete(work);
 }
 
+Check(FFmpegUpdateService.IsNewer("9.10", "9.9") && FFmpegUpdateService.IsNewer("9.1.1", "9.1")
+    && !FFmpegUpdateService.IsNewer("9.1.0", "9.1") && !FFmpegUpdateService.IsNewer("8.9", "9.1"),
+    "FFmpeg versions compare numerically without downgrades or redundant updates");
+var mediaTest = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "ffmpeg-" + Guid.NewGuid().ToString("N")));
+var mediaExe = Path.Combine(mediaTest.FullName, "ffmpeg.exe");
+var mediaCache = Path.Combine(mediaTest.FullName, "cache.txt");
+try
+{
+    var handler = new FFmpegFixture();
+    using var http = new HttpClient(handler);
+    var tool = new FFmpegUpdateService(mediaExe, mediaCache, http);
+    var missing = await tool.CheckAsync(false, false, default);
+    Check(missing.Installed == null && missing.CanInstall && handler.Requests == 1 && !File.Exists(mediaExe),
+        "check only never downloads or installs");
+    await tool.CheckAsync(false, false, default);
+    Check(handler.Requests == 1, "automatic checks reuse the daily result");
+    File.SetLastWriteTimeUtc(mediaCache, DateTime.UtcNow.AddDays(-2));
+    await tool.CheckAsync(false, false, default);
+    Check(handler.Requests == 2, "expired cache triggers another check");
+    handler.Version = "9.2/../../bad";
+    try { await tool.CheckAsync(true, true, default); throw new Exception("invalid version accepted"); }
+    catch (InvalidDataException) { Check(handler.Requests == 3, "invalid upstream metadata rejected before download"); }
+    handler.Version = "9.1";
+    try { await tool.CheckAsync(true, true, default); throw new Exception("invalid hash accepted"); }
+    catch (InvalidDataException) { Check(!File.Exists(mediaExe), "invalid archive hash prevents installation"); }
+    using var canceled = new CancellationTokenSource();
+    canceled.Cancel();
+    try { await tool.CheckAsync(true, true, canceled.Token); throw new Exception("canceled update ran"); }
+    catch (OperationCanceledException) { Check(!File.Exists(mediaExe), "canceled check leaves files untouched"); }
+
+    if (args is ["--ffmpeg-archive", var archivePath])
+    {
+        handler.Archive = archivePath;
+        var installed = await tool.CheckAsync(true, true, default);
+        Check(installed.Installed == "9.1" && File.Exists(mediaExe), "verified 9.1 archive installs in isolated directory");
+        int before = handler.Requests;
+        var equal = await tool.CheckAsync(true, true, default);
+        Check(!equal.CanInstall && handler.Requests == before + 1, "current version does not re-download");
+        handler.Archive = null;
+        handler.Version = "9.2";
+        try { await tool.CheckAsync(true, true, default); throw new Exception("corrupt upgrade accepted"); }
+        catch (InvalidDataException) { Check((await tool.CheckAsync(true, false, default)).Installed == "9.1",
+            "failed upgrade retains previous executable"); }
+        handler.Offline = true;
+        try { await tool.CheckAsync(true, true, default); throw new Exception("offline update succeeded"); }
+        catch (HttpRequestException) { Check(File.Exists(mediaExe), "offline check leaves installed tool untouched"); }
+    }
+    Check(!mediaTest.GetFiles().Any(f => f.Name.StartsWith("ffmpeg.exe.", StringComparison.OrdinalIgnoreCase)),
+        "no staged files remain");
+}
+finally
+{
+    File.Delete(mediaExe);
+    File.Delete(mediaCache);
+    mediaTest.Delete();
+}
+
 Console.WriteLine($"All {checks} checks passed.");
 
 static void WriteTlv(Stream stream, string name, byte[] content)
@@ -147,4 +223,30 @@ static void WriteTlv(Stream stream, string name, byte[] content)
     BinaryPrimitives.WriteUInt32BigEndian(size, (uint)content.Length);
     stream.Write(size);
     stream.Write(content);
+}
+
+sealed class FFmpegFixture : HttpMessageHandler
+{
+    public string Version = "9.1";
+    public int Requests;
+    public string? Archive;
+    public bool Offline;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        Requests++;
+        if (Offline) throw new HttpRequestException("Offline");
+        var uri = request.RequestUri!;
+        if (uri.Scheme != "https") throw new Exception("Non-HTTPS FFmpeg request");
+        HttpContent response = uri.AbsoluteUri switch
+        {
+            "https://www.gyan.dev/ffmpeg/builds/release-version" => new StringContent(Version),
+            var u when u == $"https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-{Version}-essentials_build.zip.sha256"
+                => new StringContent("b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
+            var u when u == $"https://github.com/GyanD/codexffmpeg/releases/download/{Version}/ffmpeg-{Version}-essentials_build.zip"
+                => Archive == null ? new StringContent("invalid") : new StreamContent(File.OpenRead(Archive)),
+            _ => throw new Exception("Unexpected URL " + uri)
+        };
+        return Task.FromResult(new HttpResponseMessage { Content = response });
+    }
 }

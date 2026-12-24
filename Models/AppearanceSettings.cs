@@ -55,6 +55,8 @@ public sealed class AppearanceSettings : AppearanceProfile
     }
 }
 
+public enum HomeVideoMode { Auto, Quality, Performance }
+
 public class AppearanceProfile
 {
     public bool Enabled { get; set; }
@@ -64,6 +66,7 @@ public class AppearanceProfile
     // of the window-wide home animation remains visible behind it.
     public double SidebarOpacity { get; set; } = 1d;
     public bool ShowHomeAnimation { get; set; } = true;
+    public HomeVideoMode VideoMode { get; set; } = HomeVideoMode.Auto;
     public bool ShowHomeNews { get; set; } = true;
     public string SelectedImage { get; set; } = "";
     public Dictionary<string, BackgroundOptions> Images { get; set; } = new();
@@ -90,6 +93,7 @@ public class AppearanceProfile
             CardOpacity = CardOpacity,
             SidebarOpacity = SidebarOpacity,
             ShowHomeAnimation = ShowHomeAnimation,
+            VideoMode = VideoMode,
             ShowHomeNews = ShowHomeNews,
             SelectedImage = SelectedImage,
             Images = Images.ToDictionary(pair => pair.Key, pair => pair.Value?.Clone() ?? new(),
@@ -99,6 +103,7 @@ public class AppearanceProfile
 
     public void Normalize()
     {
+        if (!Enum.IsDefined(VideoMode)) VideoMode = HomeVideoMode.Auto;
         SelectedImage ??= "";
         Images ??= new();
         SidebarOpacity = double.IsFinite(SidebarOpacity)

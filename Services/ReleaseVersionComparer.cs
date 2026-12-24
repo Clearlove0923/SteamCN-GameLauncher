@@ -3,7 +3,7 @@ namespace SteamCNGameLauncher.Services;
 /// <summary>比较 GitHub tag 与应用显示版本，支持 v1.2.3、v1.2.3-beta.2 和 v1.2.3 (Beta 2)。</summary>
 public static class ReleaseVersionComparer
 {
-    public static bool IsNewer(string? remoteTag, string? localVersion)
+    public static bool IsNewer(string? remoteTag, string? localVersion, bool remotePrerelease = false)
     {
         if (!TryParse(remoteTag, out var remote) || !TryParse(localVersion, out var local))
             return false;
@@ -12,10 +12,10 @@ public static class ReleaseVersionComparer
         if (coreComparison != 0)
             return coreComparison > 0;
 
-        // 同一主版本下，正式版高于任何预发布版。
-        if (remote.IsPrerelease != local.IsPrerelease)
-            return !remote.IsPrerelease;
-        return remote.IsPrerelease && remote.PrereleaseNumber > local.PrereleaseNumber;
+        // 纯数字 tag 也可能是预发布。没有显式测试序号时，同版本测试包不重复提示。
+        var isPreview = remotePrerelease || remote.IsPrerelease;
+        if (isPreview != local.IsPrerelease) return !isPreview;
+        return isPreview && remote.PrereleaseNumber > local.PrereleaseNumber;
     }
 
     private static bool TryParse(string? value, out ParsedReleaseVersion parsed)

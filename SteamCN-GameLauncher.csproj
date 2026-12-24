@@ -12,7 +12,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <Nullable>enable</Nullable>
-    <Version>3.3.1</Version>
+    <Version>3.3.2</Version>
     <Product>Steam国服游戏启动器</Product>
     <AssemblyTitle>Steam国服游戏启动器</AssemblyTitle>
     <Description>在 Steam 库中添加和管理国服游戏的启动配置</Description>
@@ -81,6 +81,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="packaging\FFmpeg-GPL-3.0.txt;packaging\FFmpeg-SOURCE.txt"
+          TargetPath="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Backgrounds\default-black.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -98,6 +100,14 @@
     WinUI3 SDK 的 PRI 生成器把 <Content> 当成语言限定符处理，<None> 默认不复制，
     二者都不稳；用 Copy task 在 Build 完成后显式复制最可控。
   -->
+  <!-- Pin FFmpeg independently from Python. Do not end a quoted argument with a backslash. -->
+  <Target Name="PrepareFFmpegForBuild" AfterTargets="Build">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\Prepare-FFmpeg.ps1&quot; -OutputDirectory &quot;$(OutDir).&quot;" />
+  </Target>
+  <Target Name="PrepareFFmpegForPublish" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\Prepare-FFmpeg.ps1&quot; -OutputDirectory &quot;$(PublishDir).&quot;" />
+  </Target>
+
   <Target Name="EnsureEmbeddedPython">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\Prepare-PythonRuntime.ps1&quot;" />
     <Error Condition="!Exists('$(MSBuildProjectDirectory)\.build\python-runtime\python.exe')"
@@ -106,7 +116,8 @@
 
   <Target Name="CopyEmbeddedPython" AfterTargets="Build" DependsOnTargets="EnsureEmbeddedPython">
     <ItemGroup>
-      <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*" />
+      <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*"
+                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*" />
     </ItemGroup>
     <PropertyGroup>
       <_EmbeddedPythonOutDir>$(OutDir)</_EmbeddedPythonOutDir>
@@ -125,7 +136,8 @@
   -->
   <Target Name="CopyEmbeddedPythonToPublish" AfterTargets="Publish" DependsOnTargets="EnsureEmbeddedPython">
     <ItemGroup>
-      <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*" />
+      <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*"
+                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*" />
     </ItemGroup>
     <PropertyGroup>
       <_EmbeddedPythonPublishDir Condition="'$(PublishDir)' != ''">$(PublishDir)</_EmbeddedPythonPublishDir>

@@ -64,19 +64,18 @@ public sealed class UpdateService
             var settings = LoadSettings();
             var debug = settings.DebugMode;
             var sourceId = UpdateSourcePolicy.Normalize(settings.UpdateSourceId);
-            string remoteVersion;
-            string message;
-            string downloadUrl;
+            LauncherUpdateInfo update;
 
             if (debug)
             {
                 var json = await FetchJsonAsync(DebugLocalUrl).ConfigureAwait(false);
                 var info = JsonSerializer.Deserialize<VersionInfo>(json, _jsonOptions)
                     ?? throw new InvalidDataException("本地 version.json 无效。");
-                remoteVersion = info.Version;
-                message = info.Message;
-                downloadUrl = string.IsNullOrWhiteSpace(info.DownloadUrl.Global)
+                var downloadUrl = string.IsNullOrWhiteSpace(info.DownloadUrl.Global)
                     ? info.DownloadUrl.Domestic : info.DownloadUrl.Global;
+                update = new LauncherUpdateInfo(info.Version,
+                    string.IsNullOrWhiteSpace(info.Message) ? "本次发布未提供更新说明。" : info.Message.Trim(),
+                    downloadUrl, sourceId, info.Prerelease);
 
                 if (!string.IsNullOrWhiteSpace(info.AvailableAfter)
                     && DateTimeOffset.TryParse(info.AvailableAfter, out var gateTime)
@@ -89,20 +88,18 @@ public sealed class UpdateService
             }
             else
             {
-                var release = await GetLatestUpdateAsync(sourceId, settings.BetaChannel).ConfigureAwait(false);
-                remoteVersion = release.Version;
-                message = release.ReleaseNotes;
-                downloadUrl = release.DownloadUrl;
+                update = await GetLatestUpdateAsync(sourceId, settings.BetaChannel).ConfigureAwait(false);
             }
 
             LastCheckSucceeded = true;
-            if (!ReleaseVersionComparer.IsNewer(remoteVersion, AppInfo.FullVersion)) return;
+            if (!ReleaseVersionComparer.IsNewer(update.Version, AppInfo.FullVersion, update.IsPrerelease))
+            {
+                _cachedUpdate = null;
+                HasPendingUpdate = false;
+                return;
+            }
 
-            _cachedUpdate = new LauncherUpdateInfo(
-                remoteVersion,
-                string.IsNullOrWhiteSpace(message) ? "本次发布未提供更新说明。" : message.Trim(),
-                downloadUrl,
-                sourceId);
+            _cachedUpdate = update;
             HasPendingUpdate = true;
             UpdateAvailable?.Invoke(_cachedUpdate);
         }
@@ -147,7 +144,7 @@ public sealed class UpdateService
             var json = await FetchJsonAsync(DebugLocalUrl).ConfigureAwait(false);
             var info = JsonSerializer.Deserialize<VersionInfo>(json, _jsonOptions)
                 ?? throw new InvalidDataException("本地版本测试数据无效。");
-            return new LauncherUpdateInfo(info.Version, info.Message, UpdateSourcePolicy.GetManualDownloadUrl(sourceId), sourceId);
+            return new LauncherUpdateInfo(info.Version, info.Message, UpdateSourcePolicy.GetManualDownloadUrl(sourceId), sourceId, info.Prerelease);
         }
 #endif
         var release = sourceId == UpdateSourceIds.Cnb
@@ -155,7 +152,7 @@ public sealed class UpdateService
             : await GetLatestGitHubReleaseAsync(includePrerelease).ConfigureAwait(false);
         return new LauncherUpdateInfo(release.TagName,
             string.IsNullOrWhiteSpace(release.Body) ? "本次发布未提供更新说明。" : release.Body.Trim(),
-            UpdateSourcePolicy.GetManualDownloadUrl(sourceId), sourceId);
+            UpdateSourcePolicy.GetManualDownloadUrl(sourceId), sourceId, release.Prerelease);
     }
 
     /// <summary>

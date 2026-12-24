@@ -16,8 +16,7 @@ public sealed class HomeVideoOptimizationService
     private readonly string _executablePath;
 
     public HomeVideoOptimizationService(string? executablePath = null) =>
-        _executablePath = executablePath ?? Path.Combine(AppContext.BaseDirectory, "python-runtime", "Lib",
-            "site-packages", "imageio_ffmpeg", "binaries", "ffmpeg-win-x86_64-v7.1.exe");
+        _executablePath = executablePath ?? Update.FFmpegUpdateService.Executable;
 
     public string? FindOptimized(string source)
     {
@@ -59,7 +58,9 @@ public sealed class HomeVideoOptimizationService
         {
             if (Path.GetExtension(source).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
             {
-                if (!await RequiresMp4CompatibilityTranscodeAsync(source, cancellationToken).ConfigureAwait(false))
+                var details = await ProbeAsync(source, cancellationToken).ConfigureAwait(false);
+                if (!details.Contains("(High 10)", StringComparison.OrdinalIgnoreCase)
+                    && !details.Contains("yuv420p10", StringComparison.OrdinalIgnoreCase))
                 {
                     var info = new FileInfo(source);
                     _compatibleMp4[source] = new SourceStamp(info.Length, info.LastWriteTimeUtc.Ticks);
@@ -72,11 +73,27 @@ public sealed class HomeVideoOptimizationService
         finally { _jobs.TryRemove(source, out _); }
     }
 
-    private async Task<bool> RequiresMp4CompatibilityTranscodeAsync(
-        string source,
-        CancellationToken cancellationToken)
+    private readonly ConcurrentDictionary<string, (SourceStamp Stamp, double Rate)> _rates =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal async Task<double> GetWebmRateAsync(string source, CancellationToken token)
     {
-        if (!File.Exists(_executablePath)) return false;
+        var file = new FileInfo(source);
+        if (!file.Exists) return 0;
+        var stamp = new SourceStamp(file.Length, file.LastWriteTimeUtc.Ticks);
+        if (_rates.TryGetValue(source, out var cached) && cached.Stamp == stamp) return cached.Rate;
+        var rate = HomeVideoMetrics.ParseRate(await ProbeAsync(source, token).ConfigureAwait(false));
+        if (rate > 0) _rates[source] = (stamp, rate);
+        return rate;
+    }
+
+    private Task<string> ProbeAsync(string source, CancellationToken token) => Task.Run(async () =>
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (source.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        var cancellationToken = timeout.Token;
+        if (!File.Exists(_executablePath)) return string.Empty;
         try
         {
             var info = new ProcessStartInfo(_executablePath)
@@ -89,22 +106,23 @@ public sealed class HomeVideoOptimizationService
             foreach (var argument in new[] { "-hide_banner", "-i", source })
                 info.ArgumentList.Add(argument);
             using var process = Process.Start(info);
-            if (process is null) return false;
+            if (process is null) return string.Empty;
+            using var registration = cancellationToken.Register(() =>
+            {
+                try { process.Kill(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            });
             var error = process.StandardError.ReadToEndAsync(cancellationToken);
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            var details = await error.ConfigureAwait(false);
-            // Windows Media Foundation can report MediaOpened for H.264 High 10 and then
-            // render only black frames. Convert cached 10-bit MP4 files to 8-bit H.264.
-            return details.Contains("(High 10)", StringComparison.OrdinalIgnoreCase)
-                || details.Contains("yuv420p10", StringComparison.OrdinalIgnoreCase);
+            return await error.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return string.Empty; }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
         {
-            LogService.Instance.AddLog($"[首页背景] 动画兼容性检测失败：{ex.Message}");
-            return false;
+            LogService.Instance.AddLog($"[首页背景] 动画信息读取失败：{ex.Message}");
+            return string.Empty;
         }
-    }
+    }, token);
 
     private async Task<string?> ConvertAsync(string source, CancellationToken cancellationToken)
     {
@@ -129,17 +147,9 @@ public sealed class HomeVideoOptimizationService
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source,
                 "-map", "0:v:0", "-an",
             };
-            if (Path.GetExtension(source).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
-            {
-                // 库洛 3.7 背景为 3840x2280/60fps H.264 High 10。保留 60fps，限制到首页
-                // 展示足够的 1920 宽，并强制 8-bit，避免 MediaPlayer 打开后黑屏或崩溃。
-                arguments.AddRange(["-vf", "scale=w=1920:h=-2:force_original_aspect_ratio=decrease,fps=60"]);
-            }
-            arguments.AddRange([
-                "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-                "-threads", "2", "-f", "mp4", temporary,
-            ]);
+            arguments.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-fps_mode", "passthrough",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2",
+                "-movflags", "+faststart", "-f", "mp4", temporary]);
             foreach (var argument in arguments) info.ArgumentList.Add(argument);
             using var process = Process.Start(info);
             if (process is null) return null;
@@ -176,7 +186,7 @@ public sealed class HomeVideoOptimizationService
         }
     }
 
-    private static bool IsEligible(string source)
+    internal static bool IsEligible(string source)
     {
         var extension = Path.GetExtension(source);
         if ((!extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)
@@ -192,7 +202,7 @@ public sealed class HomeVideoOptimizationService
     {
         var info = new FileInfo(source);
         var profile = info.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-            ? "compat2-60fps-crf18" : "crf18";
+            ? "compat3-native-crf18" : "crf18";
         return Path.Combine(info.DirectoryName!, $"{Path.GetFileNameWithoutExtension(source)}-{info.Length}-{info.LastWriteTimeUtc.Ticks}-{profile}.optimized.mp4");
     }
 

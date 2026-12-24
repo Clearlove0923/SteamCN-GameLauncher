@@ -67,6 +67,15 @@
                     <TextBlock Text="首页内容" FontSize="18" FontWeight="SemiBold"/>
                     <ToggleSwitch x:Name="ShowHomeAnimation" Header="显示首页动画"
                                   OnContent="显示" OffContent="使用背景图片" Toggled="ShowHomeAnimation_Toggled"/>
+                    <ComboBox x:Name="VideoModePicker" Header="首页动画画质" MinWidth="200"
+                              IsEnabled="{Binding IsOn, ElementName=ShowHomeAnimation}"
+                              SelectionChanged="VideoModePicker_SelectionChanged">
+                        <ComboBoxItem Content="自动"/>
+                        <ComboBoxItem Content="画质优先"/>
+                        <ComboBoxItem Content="性能优先"/>
+                    </ComboBox>
+                    <TextBlock x:Name="VideoModeHint" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <ToggleSwitch x:Name="ShowHomeNews" Header="显示首页资讯栏"
                                   OnContent="显示" OffContent="隐藏" Toggled="ShowHomeNews_Toggled"/>
                     <TextBlock Text="关闭动画或动画不可用时显示当前背景图片；关闭资讯栏不会影响游戏标题和启动按钮。"

@@ -11,6 +11,9 @@ public sealed class VersionInfo
     [JsonPropertyName("version")]
     public string Version { get; init; } = "";
 
+    [JsonPropertyName("prerelease")]
+    public bool Prerelease { get; init; }
+
     /// <summary>发布日期，如 "2026-04-11"</summary>
     [JsonPropertyName("releaseDate")]
     public string ReleaseDate { get; init; } = "";

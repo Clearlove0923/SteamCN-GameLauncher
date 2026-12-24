@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="../../AppInfo.cs" Link="AppInfo.cs" />
     <Compile Include="../../Models/LauncherUpdateInfo.cs" Link="Models/LauncherUpdateInfo.cs" />
+    <Compile Include="../../Services/Update/FFmpegUpdateService.cs" Link="Services/Update/FFmpegUpdateService.cs" />
     <Compile Include="../../Services/Update/CnbReleasePageParser.cs" Link="Services/Update/CnbReleasePageParser.cs" />
     <Compile Include="../../Services/Update/KachinaSessionPackage.cs" Link="Services/Update/KachinaSessionPackage.cs" />
     <Compile Include="../../Models/GitHubReleaseInfo.cs" Link="Models/GitHubReleaseInfo.cs" />

@@ -164,6 +164,8 @@ public sealed partial class AppearanceSettingsPage : Page
             ? Math.Clamp(profile.SidebarOpacity * 100, 0, 100) : 100;
         SidebarOpacityLabel.Text = $"侧边栏不透明度：{SidebarOpacity.Value:0}%";
         ShowHomeAnimation.IsOn = profile.ShowHomeAnimation;
+        VideoModePicker.SelectedIndex = (int)profile.VideoMode;
+        UpdateVideoModeHint(profile.VideoMode);
         ShowHomeNews.IsOn = profile.ShowHomeNews;
         var isHomeSettings = !_service.Settings.UsePerPageSettings || _selectedPageId == AppearancePageIds.Home;
         HomeContentCard.Visibility = isHomeSettings ? Visibility.Visible : Visibility.Collapsed;
@@ -194,6 +196,22 @@ public sealed partial class AppearanceSettingsPage : Page
     {
         if (_loading) return;
         EditingProfile.ShowHomeNews = ShowHomeNews.IsOn;
+        PreviewAndScheduleSave();
+    }
+
+    private void UpdateVideoModeHint(HomeVideoMode mode) =>
+        VideoModeHint.Text = mode switch
+        {
+            HomeVideoMode.Quality => "按窗口像素使用高质量缩放，最高 4K。播放时保持画质，显卡负载较高。",
+            HomeVideoMode.Performance => "最高以 1080p 渲染，使用轻量缩放，降低显卡负载。",
+            _ => "按窗口大小和屏幕缩放自动调整，最高 4K。持续掉帧时降低渲染分辨率，播放稳定后逐步恢复。"
+        };
+
+    private void VideoModePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || VideoModePicker.SelectedIndex < 0) return;
+        EditingProfile.VideoMode = (HomeVideoMode)VideoModePicker.SelectedIndex;
+        UpdateVideoModeHint(EditingProfile.VideoMode);
         PreviewAndScheduleSave();
     }
 

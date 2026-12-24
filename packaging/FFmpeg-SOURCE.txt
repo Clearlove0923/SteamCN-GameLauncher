@@ -1,22 +1,16 @@
 FFmpeg binary and corresponding source information
 =================================================
 
-SteamCN-GameLauncher includes the following executable through
-imageio-ffmpeg 0.6.0:
+SteamCN-GameLauncher distributes tools/ffmpeg.exe from the Gyan Windows
+x86-64 FFmpeg 9.1 Essentials static build (GPL version 3, including libx264).
 
-  ffmpeg-win-x86_64-v7.1.exe
-  FFmpeg version 7.1, essentials build from https://www.gyan.dev/ffmpeg/builds/
-  Build configuration: GPL version 3, static Windows x86-64 build.
-
-FFmpeg 7.1 source code is available from the FFmpeg project:
-
-  https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
-  https://git.ffmpeg.org/ffmpeg.git?h=n7.1
-
-Information about the Windows build and its included libraries is available at:
-
+Windows build and build configuration:
+  https://github.com/GyanD/codexffmpeg/releases/tag/9.1
   https://www.gyan.dev/ffmpeg/builds/
+  Run tools/ffmpeg.exe -buildconf for the configuration of this executable.
 
-The complete GNU General Public License version 3 text is included in
-FFmpeg-GPL-3.0.txt. The imageio-ffmpeg wrapper's BSD license remains in its
-installed dist-info directory inside python-runtime.
+FFmpeg 9.1 source:
+  https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  https://git.ffmpeg.org/ffmpeg.git?h=n9.1
+
+The GNU General Public License version 3 is in FFmpeg-GPL-3.0.txt.

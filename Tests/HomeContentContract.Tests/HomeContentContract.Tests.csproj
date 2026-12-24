@@ -13,6 +13,11 @@
     <Compile Include="../../Models/Home/GameScreenshotPathContracts.cs" Link="Models/Home/GameScreenshotPathContracts.cs" />
     <Compile Include="../../Services/Home/HomeContentJson.cs" Link="Services/Home/HomeContentJson.cs" />
     <Compile Include="../../Services/Home/HomeBackdropCoordinator.cs" Link="Services/Home/HomeBackdropCoordinator.cs" />
+    <Compile Include="../../Models/AppearanceSettings.cs" Link="Models/AppearanceSettings.cs" />
+    <Compile Include="../../Services/Home/HomeVideoRenderPolicy.cs" Link="Services/Home/HomeVideoRenderPolicy.cs" />
+    <Compile Include="../../Services/Home/HomeVideoLoop.cs" Link="Services/Home/HomeVideoLoop.cs" />
+    <Compile Include="../../Services/Home/HomeVideoMetrics.cs" Link="Services/Home/HomeVideoMetrics.cs" />
+    <Compile Include="../../Services/Home/HomeVideoFrameQueue.cs" Link="Services/Home/HomeVideoFrameQueue.cs" />
     <Compile Include="../../Services/Home/HomeVideoReadinessGate.cs" Link="Services/Home/HomeVideoReadinessGate.cs" />
     <Compile Include="../../Services/Home/HomeVideoIdentity.cs" Link="Services/Home/HomeVideoIdentity.cs" />
     <None Include="../../contracts/samples/home-content-v1.json" Link="home-content-v1.json"

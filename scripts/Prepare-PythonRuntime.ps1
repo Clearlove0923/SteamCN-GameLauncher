@@ -48,18 +48,6 @@ function Test-Runtime([string]$Executable) {
     }
 }
 
-function Test-VideoTool([string]$Executable) {
-    # 首页 WebM 优化依赖 imageio-ffmpeg 内置可执行文件；只导入包还不足以验证二进制存在。
-    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
-    $previousPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'SilentlyContinue'
-        & $Executable -c 'import imageio_ffmpeg, os; assert os.path.isfile(imageio_ffmpeg.get_ffmpeg_exe())' 2>$null
-        return $LASTEXITCODE -eq 0
-    }
-    finally { $ErrorActionPreference = $previousPreference }
-}
-
 function Get-PythonSourceFingerprint {
     $sourceFiles = @(
         Get-Item -LiteralPath (Join-Path $pythonProject 'pyproject.toml')
@@ -100,8 +88,13 @@ $installedFingerprint = if (Test-Path -LiteralPath $sourceStampPath) {
 } else { '' }
 $runtimeReady = Test-Runtime $pythonExe
 
-# 源码指纹和转换工具都齐全才跳过安装；缺一项就同步当前依赖与 Worker 包。
-if ($runtimeReady -and (Test-VideoTool $pythonExe) -and $installedFingerprint -eq $sourceFingerprint) {
+# pip install --upgrade does not remove obsolete dependencies.
+if ($runtimeReady -and (Test-Path -LiteralPath (Join-Path $runtimeRoot 'Lib\site-packages\imageio_ffmpeg-0.6.0.dist-info'))) {
+    & $pythonExe -I -m pip uninstall --disable-pip-version-check -y imageio-ffmpeg
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot remove legacy imageio-ffmpeg from embedded Python.' }
+}
+
+if ($runtimeReady -and $installedFingerprint -eq $sourceFingerprint) {
     Write-Output "Embedded Python is ready: $pythonExe"
     exit 0
 }
@@ -150,17 +143,11 @@ if (-not $runtimeReady) {
 }
 
 Write-Output 'Installing Python Worker and its declared dependencies ...'
-if ($runtimeReady) {
-    # 旧运行时可能没有新增依赖，不能再用 --no-deps，否则发布目录不会包含转换工具。
-    & $pythonExe -m pip install --disable-pip-version-check --no-warn-script-location --no-build-isolation --upgrade $pythonProject
-}
-else {
-    & $pythonExe -m pip install --disable-pip-version-check --no-warn-script-location --no-build-isolation --upgrade $pythonProject
-}
+& $pythonExe -m pip install --disable-pip-version-check --no-warn-script-location --no-build-isolation --upgrade $pythonProject
 if ($LASTEXITCODE -ne 0) { throw "pip failed with exit code $LASTEXITCODE" }
 Remove-PythonBuildArtifacts
 
-if (-not (Test-Runtime $pythonExe) -or -not (Test-VideoTool $pythonExe)) {
+if (-not (Test-Runtime $pythonExe)) {
     throw 'Embedded Python dependency verification failed.'
 }
 [IO.File]::WriteAllText($sourceStampPath, "$sourceFingerprint`n", [Text.UTF8Encoding]::new($false))

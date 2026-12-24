@@ -4,6 +4,7 @@ using System.Text;
 using SteamCNGameLauncher.Models;
 using SteamCNGameLauncher.Services;
 using SteamCNGameLauncher.Services.Home;
+using SteamCNGameLauncher.Services.Update;
 
 namespace SteamCNGameLauncher;
 
@@ -13,6 +14,7 @@ public partial class App : Application
     public static PythonWorkerSpawner? WorkerSpawner { get; private set; }
     public static Task? WorkerStartupTask { get; private set; }
     private readonly CancellationTokenSource _workerStartupCancellation = new();
+    private CancellationTokenSource? _ffmpegUpdates;
     private static readonly string CrashLogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SteamCN-GameLauncher",
@@ -42,6 +44,7 @@ public partial class App : Application
             MainWindow = new MainWindow();
             MainWindow.Closed += (sender, e) => OnMainWindowClosed();
             MainWindow.Activate();
+            SetFFmpegUpdates(new SettingsService().Load().AutoUpdateFFmpeg);
 
             // 后台静默检查更新，不阻塞启动
             _ = Task.Run(async () =>
@@ -62,6 +65,39 @@ public partial class App : Application
             WriteCrashLog("OnLaunched", ex);
             throw;
         }
+    }
+
+    internal void SetFFmpegUpdates(bool enabled)
+    {
+        _ffmpegUpdates?.Cancel();
+        _ffmpegUpdates?.Dispose();
+        _ffmpegUpdates = null;
+        if (!enabled) return;
+        _ffmpegUpdates = new CancellationTokenSource();
+        _ = RunFFmpegChecksAsync(_ffmpegUpdates.Token);
+    }
+
+    private static async Task RunFFmpegChecksAsync(CancellationToken token)
+    {
+        try
+        {
+            // 避开首页首帧解码和启动器更新检测。
+            await Task.Delay(TimeSpan.FromSeconds(15), token).ConfigureAwait(false);
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    var result = await FFmpegUpdateService.Instance.CheckAsync(false, true, token);
+                    LogService.Instance.AddLog($"[FFmpeg] 自动检查完成，本机版本 {result.Installed}");
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    LogService.Instance.AddLog($"[FFmpeg] 自动更新失败，保留原版本：{ex.Message}");
+                }
+                await Task.Delay(TimeSpan.FromDays(1), token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private async Task TrySpawnWorkerAsync()
@@ -110,6 +146,7 @@ public partial class App : Application
         // 不在 UI 线程等待 Python 优雅退出；先终止进程树，再完成应用退出。
         LogService.Instance.AddLog("[窗口] 已进入 Closed，正在结束 Worker");
         _workerStartupCancellation.Cancel();
+        SetFFmpegUpdates(false);
         var spawner = WorkerSpawner;
         WorkerSpawner = null;
         try

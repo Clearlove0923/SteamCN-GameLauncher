@@ -13,11 +13,28 @@ namespace SteamCNGameLauncher.Services.Home;
 /// </summary>
 public sealed class HomeVideoFrameRenderer : IDisposable
 {
-    public const int OutputWidth = 1920;
-    public const int OutputHeight = 1080;
+    private int OutputWidth => _format.Width;
+    private int OutputHeight => _format.Height;
+    private VideoOutput _format;
+    internal VideoOutput Format => _format;
+    private readonly Image? _target;
+    private readonly CanvasSwapChain? _chain;
+    internal long BeforePresent { get; private set; }
+
+    internal HomeVideoFrameRenderer(CanvasSwapChain chain)
+    {
+        _chain = chain;
+        _device = chain.Device;
+        _format = new(1, 1, false);
+    }
+
+    private CanvasDrawingSession BeginDraw() => _chain != null
+        ? _chain.CreateDrawingSession(Colors.Black)
+        : _output!.CreateDrawingSession(Colors.Black);
+    private bool _publishPending = true;
 
     private readonly CanvasDevice _device;
-    private readonly CanvasImageSource _output;
+    private CanvasImageSource? _output;
     private readonly CanvasRenderTarget?[] _frames = new CanvasRenderTarget?[2];
     private readonly uint[] _frameWidths = new uint[2];
     private readonly uint[] _frameHeights = new uint[2];
@@ -27,9 +44,35 @@ public sealed class HomeVideoFrameRenderer : IDisposable
     public HomeVideoFrameRenderer(Image target)
     {
         _device = CanvasDevice.GetSharedDevice();
-        _output = new CanvasImageSource(_device, OutputWidth, OutputHeight, 96);
-        target.Source = _output;
-        ClearOutput();
+        _target = target;
+        _format = new(1, 1, false);
+        _output = new CanvasImageSource(_device, 1, 1, 96);
+    }
+
+    internal void Configure(VideoOutput format)
+    {
+        if (_disposed || format == _format || format.Width < 1 || format.Height < 1) return;
+        // 新画布画好首帧后再交给 XAML，避免 DPI 变化时露出空白。
+        if (format.Width != OutputWidth || format.Height != OutputHeight)
+        {
+            if (_chain != null) _chain.ResizeBuffers(format.Width, format.Height);
+            else _output = new CanvasImageSource(_device, format.Width, format.Height, 96);
+            _publishPending = true;
+        }
+        _format = format;
+    }
+
+    private void Publish()
+    {
+        if (_chain != null)
+        {
+            BeforePresent = System.Diagnostics.Stopwatch.GetTimestamp();
+            _chain.Present(1);
+            return;
+        }
+        if (!_publishPending) return;
+        _target!.Source = _output;
+        _publishPending = false;
     }
 
     public bool CopyFrame(MediaPlayer player, int slot, uint width, uint height)
@@ -52,23 +95,45 @@ public sealed class HomeVideoFrameRenderer : IDisposable
     public void RenderSingle(int slot)
     {
         if (_disposed) return;
-        using var drawing = _output.CreateDrawingSession(Colors.Black);
-        DrawCover(drawing, _frames.ElementAtOrDefault(slot), 1f);
+        using (var drawing = BeginDraw())
+            DrawCover(drawing, _frames.ElementAtOrDefault(slot), 1f);
+        Publish();
     }
 
     public void RenderTransition(int oldSlot, int newSlot, float progress)
     {
         if (_disposed) return;
         progress = Math.Clamp(progress, 0f, 1f);
-        using var drawing = _output.CreateDrawingSession(Colors.Black);
-        DrawCover(drawing, _frames.ElementAtOrDefault(newSlot), 1f);
-        DrawCover(drawing, _frames.ElementAtOrDefault(oldSlot), 1f - progress);
+        using (var drawing = BeginDraw())
+        {
+            DrawCover(drawing, _frames.ElementAtOrDefault(newSlot), 1f);
+            DrawCover(drawing, _frames.ElementAtOrDefault(oldSlot), 1f - progress);
+        }
+        Publish();
+    }
+
+    // 保留最后一帧的所有权，避免为了循环渐变额外缩放并复制整张纹理。
+    internal void TakeLoopHold(int slot)
+    {
+        (_loopHold, _frames[slot]) = (_frames[slot], _loopHold);
+        _frameWidths[slot] = _frames[slot]?.SizeInPixels.Width ?? 0;
+        _frameHeights[slot] = _frames[slot]?.SizeInPixels.Height ?? 0;
+    }
+
+    internal void ClearLoopHold()
+    {
+        _loopHold?.Dispose();
+        _loopHold = null;
     }
 
     public bool CaptureLoopHold(int slot)
     {
         if (_disposed || _frames.ElementAtOrDefault(slot) is null) return false;
-        _loopHold ??= new CanvasRenderTarget(_device, OutputWidth, OutputHeight, 96);
+        if (_loopHold?.SizeInPixels.Width != OutputWidth || _loopHold.SizeInPixels.Height != OutputHeight)
+        {
+            _loopHold?.Dispose();
+            _loopHold = new CanvasRenderTarget(_device, OutputWidth, OutputHeight, 96);
+        }
         using var drawing = _loopHold.CreateDrawingSession();
         drawing.Clear(Colors.Black);
         DrawCover(drawing, _frames[slot], 1f);
@@ -79,11 +144,12 @@ public sealed class HomeVideoFrameRenderer : IDisposable
     {
         if (_disposed) return;
         progress = Math.Clamp(progress, 0f, 1f);
-        using var drawing = _output.CreateDrawingSession(Colors.Black);
-        DrawCover(drawing, _frames.ElementAtOrDefault(slot), 1f);
-        if (_loopHold is not null)
-            drawing.DrawImage(_loopHold, new Rect(0, 0, OutputWidth, OutputHeight),
-                new Rect(0, 0, OutputWidth, OutputHeight), 1f - progress);
+        using (var drawing = BeginDraw())
+        {
+            DrawCover(drawing, _frames.ElementAtOrDefault(slot), 1f);
+            DrawCover(drawing, _loopHold, 1f - progress);
+        }
+        Publish();
     }
 
     public void ClearSlot(int slot)
@@ -98,10 +164,10 @@ public sealed class HomeVideoFrameRenderer : IDisposable
     public void ClearOutput()
     {
         if (_disposed) return;
-        using var drawing = _output.CreateDrawingSession(Colors.Black);
+        using var drawing = BeginDraw();
     }
 
-    private static void DrawCover(CanvasDrawingSession drawing, CanvasRenderTarget? frame, float opacity)
+    private void DrawCover(CanvasDrawingSession drawing, CanvasRenderTarget? frame, float opacity)
     {
         if (frame is null || opacity <= 0) return;
         var sourceWidth = frame.SizeInPixels.Width;
@@ -122,7 +188,9 @@ public sealed class HomeVideoFrameRenderer : IDisposable
             source = new Rect(0, (sourceHeight - height) / 2d, sourceWidth, height);
         }
 
-        drawing.DrawImage(frame, new Rect(0, 0, OutputWidth, OutputHeight), source, opacity);
+        var interpolation = _format.HighQuality && (source.Width != OutputWidth || source.Height != OutputHeight)
+            ? CanvasImageInterpolation.HighQualityCubic : CanvasImageInterpolation.Linear;
+        drawing.DrawImage(frame, new Rect(0, 0, OutputWidth, OutputHeight), source, opacity, interpolation);
     }
 
     public void Dispose()

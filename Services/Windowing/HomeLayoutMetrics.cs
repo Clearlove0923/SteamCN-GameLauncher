@@ -29,6 +29,6 @@ public readonly record struct HomeLayoutMetrics(
         double bottom = fold ? 60 : edge;
         double width = Math.Max(1, Math.Min(400, pageWidth - (fold ? 16 : 348)));
         double height = Math.Max(1, Math.Min(320, pageHeight - 48 - bottom));
-        return new(s, true, fold, width, height, edge, bottom, edge, edge);
+        return new(s, true, fold, width, height, 4, bottom, edge, edge);
     }
 }

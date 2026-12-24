@@ -15,6 +15,8 @@ public sealed partial class SettingsPage : Page
     private readonly SteamAccountService _steamAccountService = new();
     private readonly LogService _logService = LogService.Instance;
     private AppSettings _settings = new();
+    private CancellationTokenSource? _ffmpegCheck;
+    private bool _offerFFmpegInstall;
 
     // 防止 UI 初始化时触发 Toggled / LostFocus 事件
     private bool _isLoading = true;
@@ -24,6 +26,8 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
         AdaptiveForm.StackWhenNarrow(CacheOptions, 480);
         AdaptiveForm.StackWhenNarrow(updateUiPreviewPanel, 470);
+        AdaptiveForm.StackWhenNarrow(FFmpegVersionPanel, 420);
+        AdaptiveForm.StackWhenNarrow(FFmpegAutoPanel, 420);
         CacheLimits.SizeChanged += (_, e) =>
             CacheLimits.Orientation = e.NewSize.Width < 360 ? Orientation.Vertical : Orientation.Horizontal;
         Loaded += OnLoaded;
@@ -58,6 +62,7 @@ public sealed partial class SettingsPage : Page
         tglDeveloperMode.IsOn = _settings.DeveloperMode;
         tglDebugMode.IsOn = _settings.DebugMode;
         tglBetaChannel.IsOn = _settings.BetaChannel;
+        tglFFmpegAuto.IsOn = _settings.AutoUpdateFFmpeg;
         tglGameUpdates.IsOn = _settings.GameUpdatesEnabled;
         SetUpdateSourceSelection(_settings.UpdateSourceId);
         numHomeCacheMegabytes.Value = Math.Clamp(_settings.HomeCacheMaximumMegabytes, 128, 4096);
@@ -82,6 +87,7 @@ public sealed partial class SettingsPage : Page
 
         _isLoading = false;
         _ = RefreshHomeCacheSizeAsync();
+        _ = RefreshFFmpegAsync(force: false);
     }
 
     private async Task RefreshHomeCacheSizeAsync()
@@ -147,6 +153,8 @@ public sealed partial class SettingsPage : Page
     {
         // 取消订阅，防止内存泄漏
         UpdateService.Instance.UpdateAvailable -= OnUpdateAvailable;
+        _ffmpegCheck?.Cancel();
+        _ffmpegCheck = null;
     }
 
     // ── Steam 全局配置：自动检测 ──────────────────────────────────────────────
@@ -412,7 +420,7 @@ public sealed partial class SettingsPage : Page
         try
         {
             var update = await UpdateService.Instance.GetLatestUpdateAsync(sourceId, _settings.BetaChannel);
-            if (!ReleaseVersionComparer.IsNewer(update.Version, AppInfo.FullVersion))
+            if (!ReleaseVersionComparer.IsNewer(update.Version, AppInfo.FullVersion, update.IsPrerelease))
             {
                 txtCheckUpdateStatus.Text = "未发现新版本";
                 return;
@@ -594,6 +602,80 @@ public sealed partial class SettingsPage : Page
 
         _settings.BetaChannel = tglBetaChannel.IsOn;
         SaveSettings();
+    }
+
+    private async void FFmpegAuto_Toggled(object sender, RoutedEventArgs e)
+    {
+        var enabled = tglFFmpegAuto.IsOn;
+        if (_isLoading || enabled == _settings.AutoUpdateFFmpeg) return;
+        if (!_settingsService.Update(settings => settings.AutoUpdateFFmpeg = enabled))
+        {
+            tglFFmpegAuto.IsOn = _settings.AutoUpdateFFmpeg;
+            await ShowInfoAsync("自动更新 FFmpeg 的设置保存失败。");
+            return;
+        }
+        _settings.AutoUpdateFFmpeg = enabled;
+        ((App)Application.Current).SetFFmpegUpdates(enabled);
+        await RefreshFFmpegAsync(force: enabled);
+    }
+
+    private async void FFmpegCheck_Click(object sender, RoutedEventArgs e) =>
+        await RefreshFFmpegAsync(force: true, manualInstall: _offerFFmpegInstall);
+
+    private async Task RefreshFFmpegAsync(bool force, bool manualInstall = false)
+    {
+        _ffmpegCheck?.Cancel();
+        using var current = new CancellationTokenSource();
+        _ffmpegCheck = current;
+        _offerFFmpegInstall = false;
+        btnFFmpegCheck.IsEnabled = false;
+        btnFFmpegCheck.Content = "检查中…";
+        txtFFmpegStatus.Text = "正在检查 Windows Essentials 稳定版…";
+        var progress = new Progress<string>(text =>
+        {
+            if (_ffmpegCheck != current) return;
+            if (text.StartsWith("正在下载", StringComparison.Ordinal))
+            {
+                txtFFmpegStatus.Text = text;
+                btnFFmpegCheck.Content = "更新中…";
+            }
+            else txtFFmpegVersion.Text = text;
+        });
+        try
+        {
+            var result = await FFmpegUpdateService.Instance.CheckAsync(force,
+                manualInstall || _settings.AutoUpdateFFmpeg, current.Token, progress);
+            if (_ffmpegCheck != current) return;
+            _offerFFmpegInstall = result.CanInstall;
+            var local = result.Installed ?? "未安装";
+            txtFFmpegVersion.Text = $"本机版本 {local}　稳定版 {result.Latest}";
+            var status = result.CanInstall ? "有可用更新" :
+                FFmpegUpdateService.IsNewer(local, result.Latest) ? "本机版本较新" : "已是最新版本";
+            txtFFmpegStatus.Text = $"{status} · 上次检查 {result.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm}";
+        }
+        catch (OperationCanceledException) when (current.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (_ffmpegCheck != current) return;
+            txtFFmpegStatus.Text = ex switch
+            {
+                InvalidDataException => ex.Message,
+                UnauthorizedAccessException => "没有写入权限，请检查启动器目录权限。",
+                IOException => "文件读写失败，请在转码结束后重试。",
+                OperationCanceledException => "检查或下载超时，请稍后重试。",
+                _ => "无法检查或更新 FFmpeg，请稍后重试。"
+            };
+            _logService.AddLog($"[FFmpeg] {ex.Message}");
+        }
+        finally
+        {
+            if (_ffmpegCheck == current)
+            {
+                _ffmpegCheck = null;
+                btnFFmpegCheck.Content = _offerFFmpegInstall ? "立即更新" : "检查更新";
+                btnFFmpegCheck.IsEnabled = true;
+            }
+        }
     }
 
     private void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)

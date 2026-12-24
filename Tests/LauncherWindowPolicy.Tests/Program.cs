@@ -22,6 +22,11 @@ Check(JsonSerializer.Deserialize<AppearanceSettings>(JsonSerializer.Serialize(se
     "scale is independent of per-page backgrounds");
 
 var profile = new HomeLayoutProfileCatalog().Resolve(null);
+var standard = HomeLayoutMetrics.Calculate(profile, 1920, 1080, 1, 1820, 1010);
+Check(standard.NewsLeft == 48 && standard.NewsBottom == 76 && standard.NewsWidth == 576
+    && standard.LaunchRight == 90, "news moves left without changing dock or size");
+var compact = HomeLayoutMetrics.Calculate(profile, 1000, 560, 1, 900, 510);
+Check(compact.NewsLeft == 4 && compact.LaunchRight == 16, "compact news keeps navigation clearance");
 int count = 0, layouts = 0;
 foreach (var (w, h, expected) in new[]
 {

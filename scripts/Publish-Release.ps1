@@ -74,8 +74,14 @@ foreach ($userDataDirectory in @('GameTime', 'HomeCache', 'HomeState')) {
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $publishDir
 Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\languages\LICENSE.txt') -Destination (Join-Path $publishDir 'Inno-Chinese-Translation-LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\FFmpeg-GPL-3.0.txt') -Destination $publishDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\FFmpeg-SOURCE.txt') -Destination $publishDir
+foreach ($required in @('tools\ffmpeg.exe', 'FFmpeg-GPL-3.0.txt', 'FFmpeg-SOURCE.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $publishDir $required) -PathType Leaf)) {
+        throw "Publish output missing $required."
+    }
+}
+if (@(Get-ChildItem -LiteralPath $publishDir -Recurse -File -Filter 'ffmpeg*.exe').Count -ne 1) {
+    throw 'Expected a single standalone FFmpeg executable.'
+}
 
 # === Kachina 更新器与在线更新包 =========================================
 # 固定 builder 版本与摘要，避免 release 构建随 latest 漂移。

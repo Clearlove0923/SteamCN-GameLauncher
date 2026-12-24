@@ -12,7 +12,7 @@
         </InfoBar>
         <!-- 首页内容覆盖在全窗口背景上，位置按 1920×1080 米哈游启动器参考布局设置。 -->
         <!-- 资讯面板尺寸由 HomeLayoutProfile 控制，不同 Provider 可使用不同布局档案。 -->
-        <Border x:Name="NewsPanel" Width="576" Height="425" Margin="90,0,0,76" Visibility="Collapsed"
+        <Border x:Name="NewsPanel" Width="576" Height="425" Margin="48,0,0,76" Visibility="Collapsed"
                 HorizontalAlignment="Left" VerticalAlignment="Bottom"
                 Background="Transparent" CornerRadius="14">
             <controls:HomeBannerAndNews x:Name="HomeContentPanel"/>

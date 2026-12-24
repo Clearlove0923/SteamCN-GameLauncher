@@ -5,4 +5,5 @@ public sealed record LauncherUpdateInfo(
     string Version,
     string ReleaseNotes,
     string DownloadUrl,
-    string? SourceId = null);
+    string? SourceId = null,
+    bool IsPrerelease = false);

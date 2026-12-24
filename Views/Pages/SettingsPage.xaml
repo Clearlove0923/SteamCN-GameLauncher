@@ -381,6 +381,42 @@
                 </StackPanel>
             </Border>
 
+            <Border Background="{StaticResource AppearanceCardBackground}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="FFmpeg 视频工具" FontSize="16" FontWeight="SemiBold"/>
+                    <Grid x:Name="FFmpegVersionPanel" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="txtFFmpegVersion" Text="正在读取本机版本…" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="txtFFmpegStatus" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <Button x:Name="btnFFmpegCheck" Grid.Column="1" Content="检查更新" VerticalAlignment="Center"
+                                AutomationProperties.Name="检查或更新 FFmpeg" Click="FFmpegCheck_Click"/>
+                    </Grid>
+                    <NavigationViewItemSeparator/>
+                    <Grid x:Name="FFmpegAutoPanel" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="自动更新 FFmpeg" FontWeight="Medium"/>
+                            <TextBlock Text="每天检查一次 Gyan Windows Essentials 稳定版。有新版时自动下载并校验，下一次视频检测或转码时生效。"
+                                       TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <ToggleSwitch x:Name="tglFFmpegAuto" Grid.Column="1" VerticalAlignment="Center"
+                                      AutomationProperties.Name="自动更新 FFmpeg" OnContent="已开启" OffContent="已关闭"
+                                      Toggled="FFmpegAuto_Toggled"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <!-- 关于 -->
             <Border Background="{StaticResource AppearanceCardBackground}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"

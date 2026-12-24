@@ -1,3 +1,6 @@
+using Microsoft.UI.Dispatching;
+using SteamCNGameLauncher.Models;
+using System.Diagnostics;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,6 +18,7 @@ public sealed partial class MainWindow
     private static readonly bool UseOriginalHomeVideoForDiagnostics =
         Environment.GetEnvironmentVariable("STEAMCN_HOME_VIDEO_ORIGINAL") == "1";
     private readonly AppearanceService _appearance = AppearanceService.Instance;
+    private readonly HashSet<string> _missingBackgrounds = new(StringComparer.OrdinalIgnoreCase);
     private string _loadedBackground = "";
     private int _backgroundRequest;
     private readonly SolidColorBrush _paneBrush = new();
@@ -26,11 +30,27 @@ public sealed partial class MainWindow
     private readonly string[] _videoSources = ["", ""];
     private readonly bool[] _videoReady = new bool[2];
     private readonly bool[] _videoFrameReady = new bool[2];
-    private readonly int[] _videoFrameCopyQueued = new int[2];
+    private HomeVideoMetrics? _sample;
+    private readonly CancellationTokenSource?[] _rateProbes = new CancellationTokenSource?[2];
+    private readonly double[] _webmRates = new double[2];
+    private long _lastVideoReport;
+    private int _activeRequest;
+    private bool _skipResumeGap;
+    private double _sourceFps;
+    private bool _warmingUp;
+    private long _lastViewportCheck;
+    private bool _limitVideoSurface;
+    private HomeVideoRenderPolicy _videoPolicy = new();
+    private HomeVideoMode VideoMode => _appearance.Settings.GetEffective(AppearancePageIds.Home).VideoMode;
+    private readonly HashSet<string> _needsCompatibility = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeSpan[] _videoLastFramePositions = [TimeSpan.Zero, TimeSpan.Zero];
     private HomeVideoFrameRenderer? _videoFrameRenderer;
     private int _activeVideoSlot = -1;
     private int _pendingVideoSlot = -1;
+    private bool _loopStandby;
+    private bool _loopPlaying;
+    private bool _loopAttempted;
+    private TimeSpan _activeDuration;
     private int _transitionOldSlot = -1;
     private DispatcherTimer? _videoTransitionTimer;
     private DateTimeOffset _videoTransitionStartedAt;
@@ -94,10 +114,20 @@ public sealed partial class MainWindow
             var name = settings.SelectedImage;
             try
             {
-                var bitmap = await _appearance.LoadImageAsync(name, 1920);
-                if (request != _backgroundRequest) return;
-                BackgroundImage.Source = bitmap;
-                _loadedBackground = name;
+                if (!File.Exists(_appearance.GetImagePath(name)))
+                {
+                    enabled = false;
+                    if (_missingBackgrounds.Add(name))
+                        LogService.Instance.AddLog("自定义背景图片不存在，已恢复默认外观。");
+                }
+                else
+                {
+                    _missingBackgrounds.Remove(name);
+                    var bitmap = await _appearance.LoadImageAsync(name, 1920);
+                    if (request != _backgroundRequest) return;
+                    BackgroundImage.Source = bitmap;
+                    _loadedBackground = name;
+                }
             }
             catch (Exception ex)
             {
@@ -198,16 +228,21 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (!UseOriginalHomeVideoForDiagnostics && originalPath is not null)
+        // 安装目录里的 MP4 不参与缓存转码，也不会写入兼容性记录。
+        // 直接走下方的播放器复用判断，避免缓存和刷新结果反复重启同一动画。
+        if (!UseOriginalHomeVideoForDiagnostics && originalPath is not null
+            && HomeVideoOptimizationService.IsEligible(originalPath))
         {
-            if (HomeVideoOptimizationService.Instance.FindOptimized(originalPath) is { } optimized)
+            var webm = Path.GetExtension(originalPath).Equals(".webm", StringComparison.OrdinalIgnoreCase);
+            if ((!webm || VideoMode == HomeVideoMode.Performance || _needsCompatibility.Contains(originalPath))
+                && HomeVideoOptimizationService.Instance.FindOptimized(originalPath) is { } optimized)
             {
                 videoUri = new Uri(optimized);
             }
-            else if (Path.GetExtension(originalPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-                && !HomeVideoOptimizationService.Instance.IsKnownCompatibleMp4(originalPath))
+            else if ((webm && _needsCompatibility.Contains(originalPath))
+                || (!webm && !HomeVideoOptimizationService.Instance.IsKnownCompatibleMp4(originalPath)))
             {
-                PrepareHomeMp4Async(originalPath, key);
+                PrepareCompatibleVideoAsync(originalPath, key);
                 ApplyAppearance();
                 return;
             }
@@ -219,22 +254,16 @@ public sealed partial class MainWindow
         {
             if (_pendingVideoSlot < 0 && _activeVideoSlot >= 0 && !_homeMediaSuspendedForTray)
                 _videoPlayers[_activeVideoSlot]?.Play();
-            if (!UseOriginalHomeVideoForDiagnostics && originalPath is not null
-                && Path.GetExtension(originalPath).Equals(".webm", StringComparison.OrdinalIgnoreCase))
-                StartVideoOptimization(originalPath, key);
             ApplyAppearance();
             return;
         }
         if (_activeVideoSlot < 0) ShowHomeVideoCover(state.Background);
         else HideHomeVideoCover();
         StageHomeVideo(videoUri, key);
-        if (!UseOriginalHomeVideoForDiagnostics && originalPath is not null
-            && Path.GetExtension(originalPath).Equals(".webm", StringComparison.OrdinalIgnoreCase))
-            StartVideoOptimization(originalPath, key);
         ApplyAppearance();
     }
 
-    private async void PrepareHomeMp4Async(string source, string key)
+    private async void PrepareCompatibleVideoAsync(string source, string key)
     {
         if (_videoOptimizationCancellation is { IsCancellationRequested: false }
             && _optimizingSource == source && _optimizingKey == key) return;
@@ -254,61 +283,18 @@ public sealed partial class MainWindow
         {
             var optimized = await HomeVideoOptimizationService.Instance.OptimizeAsync(source, cancellation.Token);
             if (cancellation.IsCancellationRequested || _closingHomeMedia) return;
-            DispatcherQueue.TryEnqueue(() =>
+            // await 已回到 UI 线程，在释放单飞标记前完成切换。
+            if (!_homeBackdropState.IsActive || _homeBackdropState.IsHolding || !_homeBackdropState.PlayAnimation
+                || !HomeVideoIdentity.Matches(_homeBackdropState.Background, key)) return;
+            if (optimized is null && _needsCompatibility.Contains(source))
             {
-                if (cancellation.IsCancellationRequested || _closingHomeMedia || !_homeBackdropState.IsActive
-                    || !HomeVideoIdentity.Matches(_homeBackdropState.Background, key)) return;
-                var playable = optimized ?? source;
-                if (optimized is not null)
-                    LogService.Instance.AddLog("[首页背景] 兼容动画已生成，正在启动播放器");
-                StageHomeVideo(new Uri(playable), key);
-            });
-        }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            if (ReferenceEquals(_videoOptimizationCancellation, cancellation))
-            {
-                _videoOptimizationCancellation = null;
-                _optimizingSource = "";
-                _optimizingKey = "";
-                cancellation.Dispose();
+                StopHomeBackdropVideo(cancelOptimization: false);
+                ShowHomeBackdropImage(_homeBackdropState.Background);
+                return;
             }
-        }
-    }
-
-    private async void StartVideoOptimization(string source, string key)
-    {
-        // 页面刷新可能多次发布相同背景；相同源的任务保持单飞，切换游戏才取消。
-        if (HomeVideoOptimizationService.Instance.FindOptimized(source) is not null) return;
-        if (_videoOptimizationCancellation is { IsCancellationRequested: false }
-            && _optimizingSource == source && _optimizingKey == key) return;
-        _videoOptimizationCancellation?.Cancel();
-        _videoOptimizationCancellation?.Dispose();
-        var cancellation = new CancellationTokenSource();
-        _videoOptimizationCancellation = cancellation;
-        _optimizingSource = source;
-        _optimizingKey = key;
-        try
-        {
-            var optimized = await HomeVideoOptimizationService.Instance.OptimizeAsync(source, cancellation.Token);
-            if (cancellation.IsCancellationRequested || _closingHomeMedia) return;
-            if (optimized is null) return;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (cancellation.IsCancellationRequested || _closingHomeMedia || !_homeBackdropState.IsActive) return;
-                var slot = _pendingVideoSlot >= 0 ? _pendingVideoSlot : _activeVideoSlot;
-                if (slot >= 0)
-                {
-                    if (_videoKeys[slot] != key) return;
-                }
-                else if (!HomeVideoIdentity.Matches(_homeBackdropState.Background, key))
-                {
-                    return;
-                }
-                // 不在当前播放中途二次切源；优化副本由下一次进入该游戏时直接命中。
-                LogService.Instance.AddLog("[首页背景] 已生成兼容动画副本，下次进入时使用");
-            });
+            if (optimized is not null)
+                LogService.Instance.AddLog("[首页背景] 兼容动画已生成，正在启动播放器");
+            StageHomeVideo(new Uri(optimized ?? source), key);
         }
         catch (OperationCanceledException) { }
         finally
@@ -367,7 +353,7 @@ public sealed partial class MainWindow
         HomeVideoLoadingBlack.Visibility = Visibility.Collapsed;
     }
 
-    private void StageHomeVideo(Uri uri, string key)
+    private void StageHomeVideo(Uri uri, string key, bool standby = false)
     {
         var previousKey = _pendingVideoSlot >= 0 ? _videoKeys[_pendingVideoSlot]
             : _activeVideoSlot >= 0 ? _videoKeys[_activeVideoSlot] : "";
@@ -379,10 +365,12 @@ public sealed partial class MainWindow
             _optimizingSource = "";
             _optimizingKey = "";
         }
-        FinishVideoTransition();
+        if (!standby) FinishVideoTransition();
         CancelPendingVideo();
+        _loopStandby = standby;
         var oldSlot = _activeVideoSlot;
         var slot = oldSlot == 0 ? 1 : 0;
+        if (_videoPlayers[slot] != null) DisposeVideoSlot(slot);
         var request = ++_videoRequest;
         _pendingVideoSlot = slot;
         _videoKeys[slot] = key;
@@ -390,14 +378,17 @@ public sealed partial class MainWindow
         _videoReady[slot] = false;
         _videoFrameReady[slot] = false;
         _videoLastFramePositions[slot] = TimeSpan.Zero;
-        _pendingVideoReadiness = new HomeVideoReadinessGate();
+        _pendingVideoReadiness = standby ? null : new HomeVideoReadinessGate();
         if (UseOriginalHomeVideoForDiagnostics && uri.IsFile &&
             Path.GetExtension(uri.LocalPath).Equals(".webm", StringComparison.OrdinalIgnoreCase))
             LogService.Instance.AddLog("[首页背景] 诊断模式：播放原始 WebM 视频");
-        LogService.Instance.AddLog($"[首页背景] 准备动画：{(uri.IsFile ? Path.GetFileName(uri.LocalPath) : "远程视频")}，请求={request}");
+        if (!standby) LogService.Instance.AddLog($"[首页背景] 准备动画：{(uri.IsFile ? Path.GetFileName(uri.LocalPath) : "远程视频")}，请求={request}");
         try
         {
-            var usePlaylist = uri.IsFile && Path.GetExtension(uri.LocalPath)
+            _videoStageStart = Stopwatch.GetTimestamp();
+            // 独立渲染路径由备用播放器预读，避免同时预取第二个播放列表项。
+            EnsureVideoRenderer();
+            var usePlaylist = _swapVideo == null && uri.IsFile && Path.GetExtension(uri.LocalPath)
                 .Equals(".mp4", StringComparison.OrdinalIgnoreCase);
             var player = new MediaPlayer
             {
@@ -406,8 +397,31 @@ public sealed partial class MainWindow
                 AutoPlay = false,
             };
             _videoPlayers[slot] = player;
+            if (_swapVideo is { } swap)
+            {
+                ConfigureVideoOutput(true);
+                swap.Register(slot, player, standby);
+                if (!_homeMediaSuspendedForTray) _videoControl.Start();
+            }
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() => OnHomeVideoOpened(player, slot, request));
-            player.VideoFrameAvailable += (_, _) => QueueHomeVideoFrame(player, slot, request);
+            var frames = new HomeVideoFrameQueue();
+            var dispatcher = DispatcherQueue;
+            var startup = Stopwatch.GetTimestamp();
+            DispatcherQueueHandler present = () => CopyAndPresentHomeVideoFrame(player, slot, frames.BeginCopy());
+            Action draw = () => _swapVideo?.Copy(player, slot, frames.BeginCopy());
+            player.VideoFrameAvailable += (_, _) =>
+            {
+                if (!frames.TryQueue()) return;
+                if (_swapVideo is { } worker)
+                {
+                    if (!worker.QueueFrame(draw)) frames.Release();
+                    return;
+                }
+                // 启动期让视频帧优先于普通刷新任务，队列仍然只保留一个待处理回调。
+                var priority = Stopwatch.GetElapsedTime(startup).TotalSeconds < 5
+                    ? DispatcherQueuePriority.High : DispatcherQueuePriority.Normal;
+                if (!dispatcher.TryEnqueue(priority, present)) frames.Release();
+            };
             player.MediaFailed += (_, args) =>
             {
                 var message = args.ErrorMessage;
@@ -429,9 +443,14 @@ public sealed partial class MainWindow
             }
             else
             {
-                player.Source = MediaSource.CreateFromUri(uri);
+                player.Source = new MediaPlaybackItem(MediaSource.CreateFromUri(uri));
             }
-            if (!_homeMediaSuspendedForTray) player.Play();
+            if (!standby && !_homeMediaSuspendedForTray) player.Play();
+            if (uri.IsFile && uri.LocalPath.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+            {
+                var probe = _rateProbes[slot] = new CancellationTokenSource();
+                _ = ProbeWebmAsync(uri.LocalPath, slot, request, probe.Token);
+            }
         }
         catch (Exception ex)
         {
@@ -441,18 +460,31 @@ public sealed partial class MainWindow
         }
     }
 
-    private void QueueHomeVideoFrame(MediaPlayer player, int slot, int request)
-    {
-        if (Interlocked.Exchange(ref _videoFrameCopyQueued[slot], 1) != 0) return;
-        if (!DispatcherQueue.TryEnqueue(() => CopyAndPresentHomeVideoFrame(player, slot, request)))
-            Interlocked.Exchange(ref _videoFrameCopyQueued[slot], 0);
-    }
-
-    private void CopyAndPresentHomeVideoFrame(MediaPlayer player, int slot, int request)
+    private async Task ProbeWebmAsync(string source, int slot, int request, CancellationToken token)
     {
         try
         {
-            if (_closingHomeMedia || request != _videoRequest
+            var rate = await Task.Run(() => HomeVideoOptimizationService.Instance.GetWebmRateAsync(source, token), token);
+            if (token.IsCancellationRequested || _closingHomeMedia || rate <= 0) return;
+            _webmRates[slot] = rate;
+            if (slot == _activeVideoSlot) _sourceFps = rate;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            LogService.Instance.AddLog($"[首页背景] WebM 帧率读取失败，请求={request}：{ex.Message}");
+        }
+    }
+
+    private void CopyAndPresentHomeVideoFrame(MediaPlayer player, int slot,
+        (long QueuedAt, double CallbackGap, int Merged) timing)
+    {
+        try
+        {
+            var begin = Stopwatch.GetTimestamp();
+            // 预加载请求号会在刷新时变化，仍在显示的播放器继续接收帧。
+            if (_closingHomeMedia || _homeMediaSuspendedForTray
+                || (slot != _activeVideoSlot && slot != _pendingVideoSlot)
                 || !ReferenceEquals(_videoPlayers[slot], player)) return;
             var session = player.PlaybackSession;
             var width = session.NaturalVideoWidth;
@@ -465,22 +497,160 @@ public sealed partial class MainWindow
                 && _transitionOldSlot < 0
                 && previousPosition >= TimeSpan.FromSeconds(1)
                 && position + TimeSpan.FromMilliseconds(500) < previousPosition;
+            if (wrapped)
+            {
+                if (_loopStandby) CancelPendingVideo();
+                _loopAttempted = false;
+            }
             if (wrapped && _videoFrameRenderer.CaptureLoopHold(slot))
                 BeginLoopFrameTransition();
 
             if (!_videoFrameRenderer.CopyFrame(player, slot, width, height)) return;
+            // 首次显示前在海报下预热画布及缩放路径，不覆盖仍在播放的旧动画。
+            if (!_videoFrameReady[slot] && _activeVideoSlot < 0)
+            {
+                ConfigureVideoOutput(force: true);
+                _videoFrameRenderer.RenderSingle(slot);
+            }
             _videoFrameReady[slot] = true;
             _videoLastFramePositions[slot] = position;
+            if (slot == _pendingVideoSlot && _loopStandby && _loopPlaying && _activeVideoSlot >= 0)
+            {
+                // 接到下一轮真实帧后再交接。保留同一输出画布、统计窗口与自适应档位。
+                var old = _activeVideoSlot;
+                var hold = _videoFrameRenderer.CaptureLoopHold(old);
+                _activeVideoSlot = slot;
+                _pendingVideoSlot = -1;
+                _loopStandby = _loopPlaying = _loopAttempted = false;
+                _videoPlayers[old]?.Pause();
+                if (hold) BeginLoopFrameTransition();
+                wrapped = true;
+                var retired = _videoPlayers[old];
+                if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (ReferenceEquals(_videoPlayers[old], retired)) DisposeVideoSlot(old);
+                })) DisposeVideoSlot(old);
+            }
+            if (slot != _activeVideoSlot) return;
+            ConfigureVideoOutput();
             PresentCurrentHomeVideoFrame();
+            ObserveVideoFrame(begin, timing, wrapped);
+            if (_activeDuration > TimeSpan.Zero && !_homeBackdropState.IsHolding && _transitionOldSlot < 0
+                && _videoOptimizationCancellation == null)
+                PrepareLoopIfNeeded(slot, position);
         }
         catch (Exception ex)
         {
             LogService.Instance.AddLog($"[首页背景] 视频帧复制失败：{ex.Message}");
         }
-        finally
+    }
+
+    private void PrepareLoopIfNeeded(int slot, TimeSpan position)
+    {
+        var remaining = _activeDuration - position;
+        if (!_loopAttempted && _pendingVideoSlot < 0 && HomeVideoLoop.ShouldPrepare(_activeDuration, remaining))
         {
-            Interlocked.Exchange(ref _videoFrameCopyQueued[slot], 0);
+            _loopAttempted = true;
+            StageHomeVideo(new Uri(_videoSources[slot]), _videoKeys[slot], standby: true);
         }
+        if (!_loopStandby || _loopPlaying || !_videoReady[_pendingVideoSlot]
+            || !HomeVideoLoop.ShouldStart(remaining)) return;
+        _loopPlaying = true;
+        _swapVideo?.ArmLoop(_pendingVideoSlot);
+        _videoPlayers[_pendingVideoSlot]?.Play();
+    }
+
+    private void ConfigureVideoOutput(bool force = false)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (!force && Stopwatch.GetElapsedTime(_lastViewportCheck, now).TotalMilliseconds < 300) return;
+        var width = WindowRoot.ActualWidth;
+        var height = WindowRoot.ActualHeight;
+        if (width < 1 || height < 1) return;
+        _lastViewportCheck = now;
+        var dpi = WindowRoot.XamlRoot?.RasterizationScale ?? 1;
+        var format = _videoPolicy.Select(width, height, dpi, _limitVideoSurface ? HomeVideoMode.Performance : VideoMode);
+        if (_swapVideo is { } swap)
+        {
+            if (_swapFormat == format && _swapViewport == (width, height)) return;
+            _swapFormat = format;
+            _swapViewport = (width, height);
+            swap.Configure(format, width, height);
+            return;
+        }
+        if (_videoFrameRenderer is null || _videoFrameRenderer.Format == format) return;
+        try
+        {
+            _videoFrameRenderer.Configure(format);
+        }
+        catch (Exception ex) when (format.Height > 1080 || format.Width > 1920)
+        {
+            LogService.Instance.AddLog($"[首页背景] 高分辨率画布创建失败，回退至性能模式：{ex.Message}");
+            _limitVideoSurface = true;
+            _videoFrameRenderer.Configure(_videoPolicy.Select(width, height, dpi, HomeVideoMode.Performance));
+        }
+    }
+
+    private static double ReadVideoRate(MediaPlayer player)
+    {
+        try
+        {
+            var item = player.Source switch
+            {
+                MediaPlaybackList list => list.CurrentItem,
+                MediaPlaybackItem single => single,
+                _ => null
+            };
+            if (item is null || item.VideoTracks.Count == 0) return 0;
+            var rate = item.VideoTracks[Math.Max(0, item.VideoTracks.SelectedIndex)].GetEncodingProperties().FrameRate;
+            return rate.Denominator == 0 ? 0 : (double)rate.Numerator / rate.Denominator;
+        }
+        catch (Exception) { return 0; } // 部分解码器不提供帧率，此时不猜测目标帧率。
+    }
+
+    private void ResetVideoSample(bool warmup, long start = 0)
+    {
+        _warmingUp = warmup;
+        _sample = new(start == 0 ? Stopwatch.GetTimestamp() : start);
+        if (warmup) _lastVideoReport = _sample.Start;
+    }
+
+    private void ReportVideoSample(string reason, long now)
+    {
+        if (_sample is not { Count: > 0 } sample || _videoFrameRenderer is null) return;
+        var output = _swapVideo == null ? _videoFrameRenderer.Format : _swapFormat;
+        var backend = _swapVideo == null ? "ImageSource" : "SwapChain";
+        var elapsed = Stopwatch.GetElapsedTime(sample.Start, now).TotalSeconds;
+        var stages = _swapVideo == null ? $"UI复制绘制 {sample.MaxDraw:F1}"
+            : $"复制 {sample.MaxCopy:F1}，绘制 {sample.MaxDraw:F1}，Present {sample.MaxPresent:F1}";
+        var line = $"[首页背景] {backend} {reason} 请求={_activeRequest}，{VideoMode}，输出 {output.Width}×{output.Height}，源帧率 {_sourceFps:F2}，"
+            + $"回调估算 {(sample.Count + sample.Merged) / elapsed:F1} 帧/秒，{elapsed:F1} 秒提交 {sample.Count / elapsed:F1} 帧/秒，慢帧 {sample.Late}，估计漏帧 {sample.EstimatedMissed}，合并回调 {sample.Merged}，"
+            + $"最大值(ms) 提交间隔 {sample.MaxGap:F1}，回调间隔 {sample.MaxCallbackGap:F1}，排队 {sample.MaxQueue:F1}，{stages}，P95/P99 {sample.Percentile(0.95):F1}/{sample.Percentile(0.99):F1}，循环间隔 {sample.MaxLoopGap:F1}";
+        _lastVideoReport = now;
+        _ = Task.Run(() => LogService.Instance.AddLog(line));
+    }
+
+    private void ObserveVideoFrame(long begin, (long QueuedAt, double CallbackGap, int Merged) timing, bool wrapped)
+    {
+        if (_sample is not { } sample) return;
+        var now = Stopwatch.GetTimestamp();
+        sample.Record(now, _sourceFps, wrapped, Stopwatch.GetElapsedTime(timing.QueuedAt, begin).TotalMilliseconds,
+            Stopwatch.GetElapsedTime(begin, now).TotalMilliseconds, _skipResumeGap ? 0 : timing.CallbackGap, timing.Merged);
+        _skipResumeGap = false;
+        EvaluateVideoSample(sample, now);
+    }
+
+    private void EvaluateVideoSample(HomeVideoMetrics sample, long now)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(sample.Start, now).TotalSeconds;
+        if (elapsed < (_warmingUp ? 5 : 3)) return;
+        var adjust = !_warmingUp && VideoMode == HomeVideoMode.Auto
+            && _videoPolicy.Observe(_sourceFps, sample.Count / elapsed, (double)sample.Late / sample.Count);
+        var reason = _warmingUp ? "预热后" : adjust ? "自适应调整前" : sample.Late > 0 || sample.MaxGap >= 80 ? "慢帧检测"
+            : sample.MaxLoopGap > 0 ? "循环检测" : Stopwatch.GetElapsedTime(_lastVideoReport, now).TotalSeconds >= 30 ? "播放抽样" : null;
+        if (reason != null) ReportVideoSample(reason, now);
+        if (adjust) ConfigureVideoOutput(force: true);
+        ResetVideoSample(warmup: false, start: now);
     }
 
     private void PresentCurrentHomeVideoFrame()
@@ -528,6 +698,7 @@ public sealed partial class MainWindow
         if (_closingHomeMedia || _pendingVideoSlot != slot || request != _videoRequest
             || !ReferenceEquals(_videoPlayers[slot], player)) return;
         _videoReady[slot] = true;
+        if (_loopStandby) return;
         LogService.Instance.AddLog($"[首页背景] 动画已打开：请求={request}");
         if (_homeMediaSuspendedForTray) return;
         _pendingVideoTimer?.Stop();
@@ -569,12 +740,44 @@ public sealed partial class MainWindow
     {
         if (_pendingVideoSlot != slot || request != _videoRequest) return;
         var oldSlot = _activeVideoSlot;
+        ReportVideoSample("切换前", Stopwatch.GetTimestamp());
+        _activeRequest = request;
+        _loopAttempted = false;
+        _activeDuration = _videoSources[slot].EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
+            ? _videoPlayers[slot]!.PlaybackSession.NaturalDuration : TimeSpan.Zero;
         _pendingVideoSlot = -1;
         _pendingVideoReadiness = null;
         _activeVideoSlot = slot;
         HomeBackdropImage.Visibility = Visibility.Collapsed;
         HideHomeVideoCover();
-        HomeBackdropVideoFrame.Visibility = Visibility.Visible;
+        if (_swapVideo != null) HomeVideoSwapHost.Visibility = Visibility.Visible;
+        else HomeBackdropVideoFrame.Visibility = Visibility.Visible;
+        _videoPolicy = new();
+        _limitVideoSurface = false;
+        // WebM 在部分系统上会被轨道 API 报成半帧率，未核实前不据此降级。
+        _sourceFps = _videoSources[slot].EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
+            ? _webmRates[slot] : ReadVideoRate(_videoPlayers[slot]!);
+        ConfigureVideoOutput(force: true);
+        ResetVideoSample(warmup: true);
+        if (_swapVideo is { } swap)
+        {
+            swap.Activate(slot, request, false);
+            if (oldSlot >= 0)
+            {
+                _videoPlayers[oldSlot]?.Pause();
+                _transitionOldSlot = oldSlot;
+                var cleanup = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+                _videoTransitionCleanupTimer = cleanup;
+                cleanup.Tick += (_, _) =>
+                {
+                    cleanup.Stop();
+                    if (ReferenceEquals(_videoTransitionCleanupTimer, cleanup)) FinishVideoTransition();
+                };
+                cleanup.Start();
+            }
+            LogService.Instance.AddLog($"[首页背景] SwapChain 动画已显示：请求={request}");
+            return;
+        }
         if (oldSlot < 0)
         {
             _videoFrameRenderer?.RenderSingle(slot);
@@ -623,11 +826,27 @@ public sealed partial class MainWindow
 
     private void OnHomeVideoFailed(MediaPlayer player, int slot, int request, string message)
     {
-        if (_closingHomeMedia || request != _videoRequest
+        if (_closingHomeMedia || (slot != _activeVideoSlot && request != _videoRequest)
             || !ReferenceEquals(_videoPlayers[slot], player)) return;
         var isPending = _pendingVideoSlot == slot;
         var isActive = _activeVideoSlot == slot;
         if (!isPending && !isActive) return;
+        if (isPending && _loopStandby)
+        {
+            CancelPendingVideo();
+            LogService.Instance.AddLog($"[首页背景] 循环预读失败，保留播放列表循环：{message}");
+            return;
+        }
+        var source = _videoSources[slot];
+        if (!UseOriginalHomeVideoForDiagnostics && source.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
+            && HomeVideoOptimizationService.IsEligible(source) && _needsCompatibility.Add(source))
+        {
+            var key = _videoKeys[slot];
+            LogService.Instance.AddLog($"[首页背景] WebM 无法播放，尝试兼容副本：{message}");
+            if (isActive) StopHomeBackdropVideo();
+            PrepareCompatibleVideoAsync(source, key);
+            return;
+        }
         var sameGame = isPending && _activeVideoSlot >= 0
             && _videoKeys[_activeVideoSlot] == _videoKeys[slot];
         if (isPending) CancelPendingVideo();
@@ -660,13 +879,14 @@ public sealed partial class MainWindow
             DisposeVideoSlot(_transitionOldSlot);
             _transitionOldSlot = -1;
         }
-        if (_activeVideoSlot >= 0)
+        if (_activeVideoSlot >= 0 && _swapVideo == null)
             _videoFrameRenderer?.RenderSingle(_activeVideoSlot);
     }
 
     private void CancelPendingVideo()
     {
         ++_videoRequest;
+        _loopStandby = _loopPlaying = false;
         _pendingVideoTimer?.Stop();
         _pendingVideoTimer = null;
         _pendingVideoReadiness = null;
@@ -677,6 +897,15 @@ public sealed partial class MainWindow
 
     private void DisposeVideoSlot(int slot)
     {
+        if (slot == _activeVideoSlot)
+        {
+            ReportVideoSample("停止前", Stopwatch.GetTimestamp());
+            _sample = null;
+        }
+        _rateProbes[slot]?.Cancel();
+        _rateProbes[slot]?.Dispose();
+        _rateProbes[slot] = null;
+        _webmRates[slot] = 0;
         var player = _videoPlayers[slot];
         _videoPlayers[slot] = null;
         _videoKeys[slot] = "";
@@ -684,8 +913,17 @@ public sealed partial class MainWindow
         _videoReady[slot] = false;
         _videoFrameReady[slot] = false;
         _videoLastFramePositions[slot] = TimeSpan.Zero;
-        Interlocked.Exchange(ref _videoFrameCopyQueued[slot], 0);
+        if (_swapVideo is { } swap)
+        {
+            swap.Retire(slot, () => ReleaseVideoPlayer(player));
+            return;
+        }
         _videoFrameRenderer?.ClearSlot(slot);
+        ReleaseVideoPlayer(player);
+    }
+
+    private static void ReleaseVideoPlayer(MediaPlayer? player)
+    {
         if (player is null) return;
         try { player.Source = null; }
         catch (Exception ex) { LogService.Instance.AddLog($"[首页背景] 清空视频源失败：{ex.Message}"); }
@@ -738,8 +976,11 @@ public sealed partial class MainWindow
         _videoLoopTransitionTimer?.Stop();
         _videoLoopTransitionTimer = null;
         _videoLoopTransitionProgress = 0;
+        _videoControl.Stop();
+        HomeVideoSwapHost.Visibility = Visibility.Collapsed;
         HomeBackdropVideoFrame.Visibility = Visibility.Collapsed;
-        _videoFrameRenderer?.ClearOutput();
+        if (_swapVideo != null) _swapVideo.ClearHold();
+        else _videoFrameRenderer?.ClearOutput();
         if (hideCover) HideHomeVideoCover();
     }
 
@@ -764,6 +1005,7 @@ public sealed partial class MainWindow
         {
             LogService.Instance.AddLog($"[首页背景] 关闭背景失败：{ex.Message}");
         }
+        DetachSwap();
         _videoFrameRenderer?.Dispose();
         _videoFrameRenderer = null;
         HomeBackdropVideoFrame.Source = null;
@@ -776,6 +1018,16 @@ public sealed partial class MainWindow
         _trayResumeTimer = null;
         if (_homeMediaSuspendedForTray || _closingHomeMedia) return;
         _homeMediaSuspendedForTray = true;
+        _videoControl.Stop();
+        _swapVideo?.Pause(true);
+        if (_loopStandby)
+        {
+            CancelPendingVideo();
+            _loopAttempted = false;
+        }
+        ReportVideoSample("托盘暂停前", Stopwatch.GetTimestamp());
+        _sample = null;
+        _skipResumeGap = true;
         _pendingVideoTimer?.Stop();
         _pendingVideoTimer = null;
         // 隐藏期间持续播放可能使视频表面与解码时钟失去同步。
@@ -802,6 +1054,9 @@ public sealed partial class MainWindow
             _trayResumeTimer = null;
             if (_closingHomeMedia) return;
             _homeMediaSuspendedForTray = false;
+            _swapVideo?.Pause(false);
+            if (_swapVideo != null && (_activeVideoSlot >= 0 || _pendingVideoSlot >= 0)) _videoControl.Start();
+            if (_activeVideoSlot >= 0) ResetVideoSample(warmup: true);
             try
             {
                 if (_activeVideoSlot >= 0)

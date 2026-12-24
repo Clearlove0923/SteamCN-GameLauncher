@@ -150,6 +150,7 @@ contracts/                      JSON Schema、请求和响应样本
 - Debug 测试产物统一放在上述目录的 `Tests\<测试项目名>` 子目录。
 - 不得在 `E:\AI\SteamCN-GameLauncher\bin` 下创建 `x64` 之外的目录，也不得使用各测试项目自身的 `bin` 目录保存 Debug 产物。
 - 主程序统一使用 `dotnet build SteamCN-GameLauncher.sln --configuration Debug -p:Platform=x64` 构建；测试项目必须显式设置 `OutDir` 到统一目录。
+- Debug 构建或测试遇到文件占用时，核对占用进程的可执行文件完整路径。确认是上述 Debug 输出目录中的 `SteamCN-GameLauncher.exe` 后，直接退出该实例，无需再次询问用户。优先正常退出，若仍驻留托盘或无响应，可结束该实例。确认文件释放后重试原命令。不得仅凭进程名关闭其他实例，也不得关闭 Release 版、已安装版或无关程序。
 
 - 每个 Provider 使用固定的脱敏响应或页面样本测试，常规测试不访问实时网络。
 - C# 契约测试覆盖完整响应、可选字段缺失、未知字段、空列表、部分错误、schema 不兼容和旧缓存回退。
