@@ -6,7 +6,7 @@
 - B站演示和教程视频：https://www.bilibili.com/video/BV1rBbT6hEaE/?share_source=copy_web&vd_source=3720cfce9d328332195c58a83eefdabf
 - 小黑盒文本教程：https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_src=YXBwX3NoYXJl&link_id=cd36726760b4
 ## 软件特性介绍
-- **快捷配置，一键更新**：配置过程只需填写AppID，其他信息会自动填写。游戏有更新时，支持一键更新配置；左侧「配置更新」页可一键检测全部已保存游戏的 Steam 配置文件是否有更新，支持单行更新，也可点击「一键检测并更新」，确认后批量写入并按需重启 Steam
+- **快捷配置，一键更新**：配置过程只需填写AppID，其他信息会自动填写。游戏有更新时，支持一键更新配置；左侧「配置更新」页可一键检测全部已保存游戏的 Steam 配置文件是否有更新，支持单行更新，也可点击「一键检测并更新」，确认后批量写入并按需重启 Steam；还支持「清理下载缓存」，仅扫描并删除已添加游戏在 steamapps\downloading 与 steamapps\temp 中的残留缓存，可选同步复位对应 ACF 的下载状态
 - **启动器级首页动画展示**：可以展示已经适配的游戏启动器动画，目前已经适配绝大多数主流游戏
   <img width="1898" height="1067" alt="image" src="https://github.com/user-attachments/assets/86da7616-8cdc-4732-b901-5cdd8e5e3383" />
 

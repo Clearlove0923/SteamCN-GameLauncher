@@ -33,6 +33,7 @@
     <Compile Include="../../Services/CustomManifestService.cs" Link="Services/CustomManifestService.cs" />
     <Compile Include="../../Services/SteamConfigUpdateService.cs" Link="Services/SteamConfigUpdateService.cs" />
     <Compile Include="../../Services/SteamRestartService.cs" Link="Services/SteamRestartService.cs" />
+    <Compile Include="../../Services/SteamDownloadCacheService.cs" Link="Services/SteamDownloadCacheService.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />

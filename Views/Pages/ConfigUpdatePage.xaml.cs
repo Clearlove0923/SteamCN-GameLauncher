@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SteamCNGameLauncher.Models;
 using SteamCNGameLauncher.Services;
+using SteamCNGameLauncher.Views.Dialogs;
 using Windows.UI;
 
 namespace SteamCNGameLauncher.Views.Pages;
@@ -22,11 +24,14 @@ public sealed partial class ConfigUpdatePage : Page
     private readonly ConfigUpdateCheckService _checkService = new();
     private readonly SteamConfigUpdateService _updateService = new();
     private readonly SteamRestartService _restartService = new();
+    private readonly SteamDownloadCacheService _cacheService = new();
     private readonly ObservableCollection<ConfigUpdateRow> _rows = [];
 
     private WorkSession? _work;
     private bool _active;
     private bool _restarting;
+    private bool _cacheBusy;
+    private string _cacheStage = "";
     private readonly Dictionary<string, string> _pendingChecks = new(StringComparer.OrdinalIgnoreCase);
     private string _restartStage = "";
 
@@ -57,7 +62,7 @@ public sealed partial class ConfigUpdatePage : Page
         };
     }
 
-    private bool IsBusy => _work != null || _restarting;
+    private bool IsBusy => _work != null || _restarting || _cacheBusy;
 
     private void ReloadRows()
     {
@@ -101,13 +106,16 @@ public sealed partial class ConfigUpdatePage : Page
         CheckButton.IsEnabled = !busy && _rows.Count > 0;
         UpdateAllButton.IsEnabled = !busy && _rows.Count > 0;
         RestartSteamButton.IsEnabled = !busy;
+        CleanupCacheButton.IsEnabled = !busy && _rows.Count > 0;
         foreach (var row in _rows) row.SetPageBusy(busy);
 
         BusyRing.IsActive = busy;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        BusyText.Text = _restarting
-            ? _restartStage
-            : busy ? (_work!.Checking ? "正在检测配置更新…" : "正在更新配置…") : "";
+        BusyText.Text = _cacheBusy
+            ? _cacheStage
+            : _restarting
+                ? _restartStage
+                : busy ? (_work!.Checking ? "正在检测配置更新…" : "正在更新配置…") : "";
         UpdateSummary();
     }
 
@@ -385,14 +393,14 @@ public sealed partial class ConfigUpdatePage : Page
     }
 
     /// <summary>写入新的 ACF 后询问是否立即重启 Steam，让新配置生效。</summary>
-    private async Task PromptRestartSteamAsync(int updatedCount)
+    private async Task PromptRestartSteamAsync(int updatedCount, string title = "更新完成", string? summary = null)
     {
         if (!_active || XamlRoot == null) return;
         var dialog = new ContentDialog
         {
-            Title = "更新完成",
-            Content = $"已更新 {updatedCount} 个游戏的 Steam 配置文件。\n\n"
-                + "Steam 需要完全重启后才会重新读取新的 ACF 配置，是否现在重启？",
+            Title = title,
+            Content = (summary ?? $"已更新 {updatedCount} 个游戏的 Steam 配置文件。")
+                + "\n\nSteam 需要完全重启后才会重新读取新的 ACF 配置，是否现在重启？",
             PrimaryButtonText = "立即重启 Steam",
             CloseButtonText = "稍后",
             DefaultButton = ContentDialogButton.Primary,
@@ -408,7 +416,7 @@ public sealed partial class ConfigUpdatePage : Page
     /// <summary>一键重启 Steam：优雅关闭正在运行的 Steam，等待退出后再启动。</summary>
     private async Task<bool> RestartSteamAsync()
     {
-        if (_work != null || _restarting) return false;
+        if (_work != null || _restarting || _cacheBusy) return false;
         _restarting = true;
         _restartStage = "正在准备重启 Steam…";
         StatusBar.IsOpen = false;
@@ -466,6 +474,122 @@ public sealed partial class ConfigUpdatePage : Page
             UpdateButtons();
         }
         return succeeded;
+    }
+
+    private static bool IsSteamProcessRunning()
+    {
+        var processes = Process.GetProcessesByName("steam");
+        try { return processes.Length > 0; }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    private async void CleanupCacheButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || !_active || XamlRoot == null) return;
+        var settings = _settingsService.Load();
+        if (string.IsNullOrWhiteSpace(settings.SteamLibraryPath))
+        {
+            ShowStatus("无法清理下载缓存", "请先在「设置」中配置 SteamLibrary 路径。", InfoBarSeverity.Warning);
+            return;
+        }
+        var presets = _customManifestService.GetSidebarItems();
+        if (presets.Count == 0)
+        {
+            ShowStatus("无法清理下载缓存", "还没有已保存的游戏配置，请先在「Steam 配置」中添加游戏。", InfoBarSeverity.Warning);
+            return;
+        }
+
+        _cacheBusy = true;
+        _cacheStage = "正在扫描下载缓存…";
+        StatusBar.IsOpen = false;
+        UpdateButtons();
+        SteamDownloadCacheScanResult scan;
+        try
+        {
+            scan = await Task.Run(() => _cacheService.Scan(settings, presets));
+        }
+        catch (Exception ex)
+        {
+            Log("[配置更新][错误] 扫描下载缓存失败：" + ex);
+            if (_active) ShowStatus("扫描下载缓存失败", "扫描下载缓存时出现错误：" + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        finally
+        {
+            _cacheBusy = false;
+            _cacheStage = "";
+            UpdateButtons();
+        }
+        if (!_active || XamlRoot == null) return;
+
+        if (scan.Items.Count == 0)
+        {
+            var message = scan.Errors.Count > 0
+                ? "未发现已添加游戏的下载缓存残留，但部分目录未能扫描：\n" + string.Join("\n", scan.Errors)
+                : "未发现已添加游戏（Steam 玩国服）的下载缓存残留。";
+            ShowStatus("无需清理", message, scan.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+            return;
+        }
+
+        var steamRunning = await Task.Run(IsSteamProcessRunning);
+        if (!_active || XamlRoot == null) return;
+        var dialog = new DownloadCacheCleanupDialog(scan, steamRunning) { XamlRoot = XamlRoot };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !_active) return;
+        var selected = dialog.SelectedItems;
+        if (selected.Count == 0) return;
+
+        _cacheBusy = true;
+        _cacheStage = "正在清理下载缓存…";
+        StatusBar.IsOpen = false;
+        UpdateButtons();
+        SteamDownloadCacheCleanupResult result;
+        try
+        {
+            result = await _cacheService.CleanupAsync(settings, presets, selected, dialog.ResetAcfState);
+        }
+        catch (Exception ex)
+        {
+            Log("[配置更新][错误] 清理下载缓存失败：" + ex);
+            if (_active) ShowStatus("清理下载缓存失败", "清理下载缓存时出现错误：" + ex.Message, InfoBarSeverity.Error);
+            return;
+        }
+        finally
+        {
+            _cacheBusy = false;
+            _cacheStage = "";
+            UpdateButtons();
+        }
+        if (!_active) return;
+
+        var lines = new List<string>();
+        if (result.DeletedCount > 0)
+            lines.Add($"已删除 {result.DeletedCount} 项缓存，释放 {SteamDownloadCacheService.FormatBytes(result.RemovedBytes)}。");
+        if (result.ResetAppIds.Count > 0)
+            lines.Add($"已复位 {result.ResetAppIds.Count} 个游戏的 ACF 下载状态（写入前已自动备份原 ACF）。");
+        if (lines.Count == 0) lines.Add("没有删除或修改任何内容。");
+        var issues = result.Failures.Concat(result.ResetFailures).ToList();
+        if (issues.Count > 0)
+        {
+            lines.Add("未完成项：");
+            lines.AddRange(issues.Select(text => "• " + text));
+        }
+        if (result.Notices.Count > 0)
+            lines.AddRange(result.Notices.Take(5).Select(text => "提示：" + text));
+
+        var title = issues.Count > 0 ? "清理完成（部分未完成）" : "清理完成";
+        var severity = issues.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+        ShowStatus(title, string.Join("\n", lines), severity);
+        Log("[配置更新][缓存清理] " + string.Join(" ", lines));
+
+        if (result.WrittenConfigs.Count > 0)
+        {
+            foreach (var pair in result.WrittenConfigs) _pendingChecks[pair.Key] = pair.Value;
+            // ACF 已变更，清空旧检测结果避免页面继续显示过期的“可更新”状态。
+            ReloadRows();
+        }
+        if (result.ResetAppIds.Count > 0)
+            await PromptRestartSteamAsync(result.ResetAppIds.Count, "配置复位完成",
+                $"已复位 {result.ResetAppIds.Count} 个游戏的 ACF 下载状态。");
     }
 
     private async void DetailsRow_Click(object sender, RoutedEventArgs e)

@@ -20,13 +20,14 @@
 
         <StackPanel Grid.Row="0" Spacing="4">
             <TextBlock Text="配置更新" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock Text="检测所有已保存游戏的 Steam 配置文件（appmanifest_*.acf）和已保存预设是否有更新，支持行内更新、一键更新全部，以及一键重启 Steam 使新配置生效。"
+            <TextBlock Text="检测所有已保存游戏的 Steam 配置文件（appmanifest_*.acf）和已保存预设是否有更新，支持行内更新、一键更新全部、清理已添加游戏的 Steam 下载缓存，以及一键重启 Steam 使新配置生效。"
                        TextWrapping="Wrap"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
 
         <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -46,12 +47,15 @@
             <Button x:Name="RestartSteamButton" Grid.Column="3" Content="重启 Steam"
                     Click="RestartSteamButton_Click"
                     ToolTipService.ToolTip="完全关闭正在运行的 Steam 并重新启动，使新写入的 ACF 配置生效"/>
-            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button x:Name="CleanupCacheButton" Grid.Column="4" Content="清理下载缓存"
+                    Click="CleanupCacheButton_Click"
+                    ToolTipService.ToolTip="仅扫描已添加游戏在 steamapps\downloading 与 steamapps\temp 中的残留下载缓存，可选择性删除并复位对应 ACF 的下载状态"/>
+            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <ProgressRing x:Name="BusyRing" Width="18" Height="18" IsActive="False" Visibility="Collapsed"/>
                 <TextBlock x:Name="BusyText" FontSize="12" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
-            <TextBlock x:Name="SummaryText" Grid.Column="6" HorizontalAlignment="Right"
+            <TextBlock x:Name="SummaryText" Grid.Column="7" HorizontalAlignment="Right"
                        VerticalAlignment="Center" FontSize="13"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </Grid>
