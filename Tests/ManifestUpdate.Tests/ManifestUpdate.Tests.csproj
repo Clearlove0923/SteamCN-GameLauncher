@@ -11,30 +11,31 @@
   <ItemGroup>
     <None Update="Fixtures/*.acf" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Services/Installation/InstallationPaths.cs" Link="Services/Installation/InstallationPaths.cs" />
     <Compile Include="../../Models/SteamDepotConfig.cs" Link="Models/SteamDepotConfig.cs" />
     <Compile Include="../../Models/SteamAppInfo.cs" Link="Models/SteamAppInfo.cs" />
     <Compile Include="../../Models/AppearanceSettings.cs" Link="Models/AppearanceSettings.cs" />
     <Compile Include="../../Models/Home/HomeLayoutProfile.cs" Link="Models/Home/HomeLayoutProfile.cs" />
     <Compile Include="../../Models/AppSettings.cs" Link="Models/AppSettings.cs" />
-    <Compile Include="../../Services/SteamAppInfoService.cs" Link="Services/SteamAppInfoService.cs" />
-    <Compile Include="../../Services/SteamLiveAppInfoService.cs" Link="Services/SteamLiveAppInfoService.cs" />
-    <Compile Include="../../Services/SteamAppSelectionService.cs" Link="Services/SteamAppSelectionService.cs" />
-    <Compile Include="../../Services/SteamPathValidator.cs" Link="Services/SteamPathValidator.cs" />
-    <Compile Include="../../Services/ManifestFileService.cs" Link="Services/ManifestFileService.cs" />
-    <Compile Include="../../Services/SteamManifestUpdateGuard.cs" Link="Services/SteamManifestUpdateGuard.cs" />
-    <Compile Include="../../Services/SteamAppCacheReader.cs" Link="Services/SteamAppCacheReader.cs" />
-    <Compile Include="../../Services/SteamUpdateInfoResolver.cs" Link="Services/SteamUpdateInfoResolver.cs" />
-    <Compile Include="../../Services/AcfContentBuilder.cs" Link="Services/AcfContentBuilder.cs" />
-    <Compile Include="../../Services/SteamAcfSnapshot.cs" Link="Services/SteamAcfSnapshot.cs" />
-    <Compile Include="../../Services/SteamAutomaticUpdatePlan.cs" Link="Services/SteamAutomaticUpdatePlan.cs" />
-    <Compile Include="../../Services/ConfigUpdateCheckService.cs" Link="Services/ConfigUpdateCheckService.cs" />
-    <Compile Include="../../Services/SteamService.cs" Link="Services/SteamService.cs" />
+    <Compile Include="../../Services/Steam/SteamAppInfoService.cs" Link="Services/Steam/SteamAppInfoService.cs" />
+    <Compile Include="../../Services/Steam/SteamLiveAppInfoService.cs" Link="Services/Steam/SteamLiveAppInfoService.cs" />
+    <Compile Include="../../Services/Steam/SteamAppSelectionService.cs" Link="Services/Steam/SteamAppSelectionService.cs" />
+    <Compile Include="../../Services/Steam/SteamPathValidator.cs" Link="Services/Steam/SteamPathValidator.cs" />
+    <Compile Include="../../Services/Manifest/ManifestFileService.cs" Link="Services/Manifest/ManifestFileService.cs" />
+    <Compile Include="../../Services/Manifest/SteamManifestUpdateGuard.cs" Link="Services/Manifest/SteamManifestUpdateGuard.cs" />
+    <Compile Include="../../Services/Steam/SteamAppCacheReader.cs" Link="Services/Steam/SteamAppCacheReader.cs" />
+    <Compile Include="../../Services/Manifest/SteamUpdateInfoResolver.cs" Link="Services/Manifest/SteamUpdateInfoResolver.cs" />
+    <Compile Include="../../Services/Manifest/AcfContentBuilder.cs" Link="Services/Manifest/AcfContentBuilder.cs" />
+    <Compile Include="../../Services/Manifest/SteamAcfSnapshot.cs" Link="Services/Manifest/SteamAcfSnapshot.cs" />
+    <Compile Include="../../Services/Manifest/SteamAutomaticUpdatePlan.cs" Link="Services/Manifest/SteamAutomaticUpdatePlan.cs" />
+    <Compile Include="../../Services/Manifest/ConfigUpdateCheckService.cs" Link="Services/Manifest/ConfigUpdateCheckService.cs" />
+    <Compile Include="../../Services/Steam/SteamService.cs" Link="Services/Steam/SteamService.cs" />
     <Compile Include="../../Services/SettingsService.cs" Link="Services/SettingsService.cs" />
-    <Compile Include="../../Services/CustomManifestService.cs" Link="Services/CustomManifestService.cs" />
-    <Compile Include="../../Services/SteamConfigUpdateService.cs" Link="Services/SteamConfigUpdateService.cs" />
-    <Compile Include="../../Services/SteamRestartService.cs" Link="Services/SteamRestartService.cs" />
-    <Compile Include="../../Services/SteamDownloadState.cs" Link="Services/SteamDownloadState.cs" />
-    <Compile Include="../../Services/SteamDownloadCacheService.cs" Link="Services/SteamDownloadCacheService.cs" />
+    <Compile Include="../../Services/Manifest/CustomManifestService.cs" Link="Services/Manifest/CustomManifestService.cs" />
+    <Compile Include="../../Services/Manifest/SteamConfigUpdateService.cs" Link="Services/Manifest/SteamConfigUpdateService.cs" />
+    <Compile Include="../../Services/Steam/SteamRestartService.cs" Link="Services/Steam/SteamRestartService.cs" />
+    <Compile Include="../../Services/Manifest/SteamDownloadState.cs" Link="Services/Manifest/SteamDownloadState.cs" />
+    <Compile Include="../../Services/Manifest/SteamDownloadCacheService.cs" Link="Services/Manifest/SteamDownloadCacheService.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />

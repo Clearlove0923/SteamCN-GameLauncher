@@ -44,6 +44,8 @@ public partial class App : Application
             MainWindow = new MainWindow();
             MainWindow.Closed += (sender, e) => OnMainWindowClosed();
             MainWindow.Activate();
+            _ = Task.Run(() => LegacyLayout.Clean(AppContext.BaseDirectory,
+                message => LogService.Instance.AddLog($"[安装目录] {message}")));
             SetFFmpegUpdates(new SettingsService().Load().AutoUpdateFFmpeg);
 
             // 后台静默检查更新，不阻塞启动

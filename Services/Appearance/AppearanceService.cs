@@ -10,7 +10,7 @@ namespace SteamCNGameLauncher.Services;
 public sealed class AppearanceService
 {
     public static AppearanceService Instance { get; } = new();
-    public string ImageDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "Backgrounds");
+    public string ImageDirectory { get; } = Path.Combine(InstallationPaths.Root, "Backgrounds");
     public AppearanceSettings Settings { get; }
     public string ActivePageId { get; private set; } = AppearancePageIds.Home;
     public string? SidebarPreviewPageId { get; private set; }

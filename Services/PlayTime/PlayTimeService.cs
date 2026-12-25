@@ -11,7 +11,7 @@ public sealed class PlayTimeService : IDisposable
 
     private readonly object _sync = new();
     private readonly GameTimeStorage _storage = new(
-        Path.Combine(AppContext.BaseDirectory, "GameTime"),
+        Path.Combine(InstallationPaths.Root, "GameTime"),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "SteamCN-GameLauncher", "play-time.json"));
     private readonly List<PlaySession> _sessions;

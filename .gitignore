@@ -379,6 +379,8 @@ docs/
 # Track the maintained C#/Python integration documents.
 !docs/
 docs/*
+!docs/APPID_AUTO_FILL_REQUIREMENTS.md
+!docs/CUSTOM_SIDEBAR_REFACTOR_ASSESSMENT.md
 !docs/ADAPTIVE_WINDOW_PLAN.md
 !docs/HOMEPAGE_CONTENT_ARCHITECTURE.md
 !docs/HOYOPLAY_PROVIDER.md

@@ -36,5 +36,24 @@
 - https://github.com/Scighost/Starward
 - https://www.pcgamingwiki.com/
 
+## 开发目录
+
+在仓库根目录打开 `SteamCN-GameLauncher.sln`。程序入口为 `Program.cs` 和 `App.xaml.cs`。
+
+| 目录 | 内容 |
+| --- | --- |
+| [Views](Views) | [主窗口](Views/Windows/MainWindow.xaml)、页面、控件和对话框 |
+| [Models](Models) | 客户端数据模型和首页契约 |
+| [Services](Services) | 通用设置、日志和截图服务。子目录按功能划分 |
+| [Services/Steam](Services/Steam)、[Manifest](Services/Manifest)、[Launch](Services/Launch) | Steam 客户端和应用信息、ACF 清单维护、游戏启动 |
+| [Services/Home](Services/Home)、[Appearance](Services/Appearance)、[Windowing](Services/Windowing)、[PlayTime](Services/PlayTime) | 首页内容与媒体、外观、窗口布局、游戏时长 |
+| [Services/GameUpdate](Services/GameUpdate)、[Update](Services/Update)、[Installation](Services/Installation) | 游戏资源更新、启动器与工具更新、安装路径和旧版迁移 |
+| [python](python)、[contracts](contracts) | Python 采集模块、JSON Schema 和固定样本 |
+| [Tests](Tests)、[python/tests](python/tests) | C# 和 Python 测试 |
+| [scripts](scripts)、[packaging](packaging/README.md) | 构建脚本、安装包配置与发布说明 |
+| [docs](docs) | [首页架构](docs/HOMEPAGE_CONTENT_ARCHITECTURE.md)、[AppID 自动填写](docs/APPID_AUTO_FILL_REQUIREMENTS.md)、[侧栏设计](docs/CUSTOM_SIDEBAR_REFACTOR_ASSESSMENT.md)等开发文档 |
+
+`bin/`、`obj/`、`.build/` 和 `Output/` 存放本地构建产物与缓存。
+
 ## 许可证
 本项目遵循开源协议，具体请查看 LICENSE 文件。

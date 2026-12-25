@@ -1,3 +1,4 @@
+using SteamCNGameLauncher;
 using SteamCNGameLauncher.Models;
 using SteamCNGameLauncher.Services;
 using SteamCNGameLauncher.Services.Update;
@@ -156,6 +157,45 @@ finally
 Check(FFmpegUpdateService.IsNewer("9.10", "9.9") && FFmpegUpdateService.IsNewer("9.1.1", "9.1")
     && !FFmpegUpdateService.IsNewer("9.1.0", "9.1") && !FFmpegUpdateService.IsNewer("8.9", "9.1"),
     "FFmpeg versions compare numerically without downgrades or redundant updates");
+var layoutTest = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "layout-" + Guid.NewGuid().ToString("N")));
+try
+{
+    var root = layoutTest.FullName;
+    var payload = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
+    Check(InstallationPaths.Resolve(payload) == payload, "standalone app directory keeps its own data");
+    var entry = Path.Combine(root, "SteamCN-GameLauncher.exe");
+    File.WriteAllText(entry, "entry");
+    Check(InstallationPaths.Resolve(payload) == root + Path.DirectorySeparatorChar,
+        "installed payload resolves updater and user data at installation root");
+    if (args is ["--legacy-layout", var previous, var next])
+    {
+        foreach (var file in Directory.GetFiles(previous))
+        {
+            var name = Path.GetFileName(file);
+            if (name != "SteamCN-GameLauncher.exe") File.Copy(file, Path.Combine(root, name));
+        }
+        foreach (var file in Directory.GetFiles(next))
+            File.WriteAllText(Path.Combine(payload, Path.GetFileName(file)), "new payload");
+    }
+    foreach (var name in new[] { "coreclr.dll", "SteamCN-GameLauncher.dll", "SteamCN-GameLauncher.deps.json", "custom.dll" })
+    {
+        if (!File.Exists(Path.Combine(root, name))) File.WriteAllText(Path.Combine(root, name), "custom");
+        File.WriteAllText(Path.Combine(payload, name), "new");
+    }
+    File.WriteAllText(Path.Combine(root, "LICENSE"), "modified");
+    File.WriteAllText(Path.Combine(payload, "LICENSE"), "new");
+    LegacyLayout.Clean(payload, error => throw new Exception(error));
+    Check(File.ReadAllText(entry) == "entry" && File.ReadAllText(Path.Combine(root, "LICENSE")) == "modified"
+        && File.Exists(Path.Combine(root, "custom.dll")), "migration preserves entry, modified and unrecognized files");
+    if (args is ["--legacy-layout", _, _])
+        Check(Directory.GetFiles(root).Length == 4 && File.Exists(Path.Combine(root, "SteamCN-GameLauncher.update.exe")),
+            "only entry, updater, modified license and custom file remain from legacy installation");
+}
+finally
+{
+    layoutTest.Delete(recursive: true);
+}
+
 var mediaTest = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "ffmpeg-" + Guid.NewGuid().ToString("N")));
 var mediaExe = Path.Combine(mediaTest.FullName, "ffmpeg.exe");
 var mediaCache = Path.Combine(mediaTest.FullName, "cache.txt");

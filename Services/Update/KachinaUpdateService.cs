@@ -18,7 +18,7 @@ public sealed class KachinaUpdateService
     {
     }
 
-    public string UpdaterPath => Path.Combine(AppContext.BaseDirectory, UpdaterFileName);
+    public string UpdaterPath => Path.Combine(InstallationPaths.Root, UpdaterFileName);
     private Process? _activeProcess;
     private readonly SemaphoreSlim _launchLock = new(1, 1);
 
@@ -85,12 +85,12 @@ public sealed class KachinaUpdateService
             var startInfo = new ProcessStartInfo
             {
                 FileName = sessionPath,
-                WorkingDirectory = AppContext.BaseDirectory,
+                WorkingDirectory = InstallationPaths.Root,
                 UseShellExecute = true
             };
             // 不使用 -I / -S：先由用户在窗口中确认，下载和安装结束后保留“启动”按钮。
             startInfo.ArgumentList.Add("-D");
-            startInfo.ArgumentList.Add(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+            startInfo.ArgumentList.Add(InstallationPaths.Root.TrimEnd(Path.DirectorySeparatorChar));
             startInfo.ArgumentList.Add("--source");
             startInfo.ArgumentList.Add(normalizedSource);
 

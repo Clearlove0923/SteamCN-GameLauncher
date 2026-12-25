@@ -131,7 +131,7 @@ Depot 是游戏内容的分组，可能分别存放公共资源、平台文件�
 
 | 位置 | 预计改动 |
 | --- | --- |
-| `Services/SteamService.cs` | 提取或复用应用信息请求，增加字段解析和候选获取，保留既有调用兼容 |
+| `Services/Steam/SteamService.cs` | 提取或复用应用信息请求，增加字段解析和候选获取，保留既有调用兼容 |
 | `Views/Pages/CustomManifestPage.xaml` | 添加统一获取按钮、状态提示和候选选择界面 |
 | `Views/Pages/CustomManifestPage.xaml.cs`、`CustomManifestPage.GameInfo.cs` | 页面生命周期接入、填充、选择联动、校验和过期结果保护 |
 | `Models/AppSettings.cs`、`Models/SteamDepotConfig.cs` | 保存 Depot集合并迁移旧版单 Depot字段 |
@@ -177,8 +177,8 @@ ACF 内容变化时先将原文件备份到软件安装目录的 `backups\<AppID
 
 | 位置 | 职责 |
 | --- | --- |
-| `Services/SteamAppSelectionService.cs` | 纯候选决策，保持当前有效值并拒绝歧义 |
-| `Services/ManifestFileService.cs` | 内容比较、覆盖前备份、原子替换及滚动清理 |
+| `Services/Steam/SteamAppSelectionService.cs` | 纯候选决策，保持当前有效值并拒绝歧义 |
+| `Services/Manifest/ManifestFileService.cs` | 内容比较、覆盖前备份、原子替换及滚动清理 |
 | `Views/Pages/CustomManifestPage.OneClickUpdate.cs` | 协调请求、页面状态、字段校验、写入和结果提示 |
 | `Tests/ManifestUpdate.Tests` | 覆盖候选策略、两份／30 天保留规则和按 AppID 隔离 |
 

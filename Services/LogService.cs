@@ -75,7 +75,7 @@ public class LogService
 
     private static string ResolveLogDirectory()
     {
-        var exeDir = Path.Combine(AppContext.BaseDirectory, "logs");
+        var exeDir = Path.Combine(InstallationPaths.Root, "logs");
         try
         {
             Directory.CreateDirectory(exeDir);

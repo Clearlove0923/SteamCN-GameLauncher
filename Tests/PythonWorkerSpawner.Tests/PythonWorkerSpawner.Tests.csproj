@@ -15,6 +15,7 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Services/Installation/InstallationPaths.cs" Link="Services/Installation/InstallationPaths.cs" />
     <Compile Include="../../AppInfo.cs" Link="AppInfo.cs" />
     <Compile Include="../../Models/AppSettings.cs" Link="Models/AppSettings.cs" />
     <Compile Include="../../Models/SteamDepotConfig.cs" Link="Models/SteamDepotConfig.cs" />

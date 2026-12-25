@@ -42,14 +42,15 @@ if (-not $InnoCompiler -or -not (Test-Path -LiteralPath $InnoCompiler)) { throw 
 # Each build uses a new directory; stale files can never enter a later installer.
 $runRoot = Join-Path $repoRoot ('Output\v' + $version + '-' + [Guid]::NewGuid().ToString('N'))
 $publishDir = Join-Path $runRoot 'publish'
-New-Item -ItemType Directory -Path $publishDir -Force | Out-Null
+$appDir = Join-Path $publishDir 'app'
+New-Item -ItemType Directory -Path $appDir -Force | Out-Null
 & dotnet publish $projectPath --configuration Release -p:Platform=x64 -r win-x64 --self-contained true `
     -p:WindowsAppSDKSelfContained=true -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false `
-    -p:SatelliteResourceLanguages='zh-CN%3Ben-US' --output $publishDir
+    -p:SatelliteResourceLanguages='zh-CN%3Ben-US' --output $appDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $LASTEXITCODE" }
 # SatelliteResourceLanguages only filters managed satellites. Windows App SDK also
 # copies native MUI locale directories; restrict those to the two shipped languages.
-$resolvedPublish = [IO.Path]::GetFullPath($publishDir)
+$resolvedPublish = [IO.Path]::GetFullPath($appDir)
 foreach ($localeDir in Get-ChildItem -LiteralPath $resolvedPublish -Directory) {
     if ($localeDir.Name -match '^[a-z]{2,3}-(?:[a-z]{2,8})(?:-[a-z]{2,8})?$' -and
         $localeDir.Name -notin @('zh-CN', 'en-US')) {
@@ -61,10 +62,10 @@ foreach ($localeDir in Get-ChildItem -LiteralPath $resolvedPublish -Directory) {
     }
 }
 foreach ($required in @("$assemblyName.exe", "$assemblyName.dll", "$assemblyName.deps.json", "$assemblyName.runtimeconfig.json", "$assemblyName.pri", 'coreclr.dll', 'Microsoft.UI.Xaml.dll')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $publishDir $required))) { throw "Publish output missing: $required" }
+    if (-not (Test-Path -LiteralPath (Join-Path $appDir $required))) { throw "Publish output missing: $required" }
 }
 foreach ($userDataDirectory in @('GameTime', 'HomeCache', 'HomeState')) {
-    $publishedUserData = Join-Path $publishDir $userDataDirectory
+    $publishedUserData = Join-Path $appDir $userDataDirectory
     if (Test-Path -LiteralPath $publishedUserData) {
         $unexpectedFiles = @(Get-ChildItem -LiteralPath $publishedUserData -Recurse -File -ErrorAction Stop)
         if ($unexpectedFiles.Count -gt 0) {
@@ -72,15 +73,27 @@ foreach ($userDataDirectory in @('GameTime', 'HomeCache', 'HomeState')) {
         }
     }
 }
-Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $publishDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\languages\LICENSE.txt') -Destination (Join-Path $publishDir 'Inno-Chinese-Translation-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $appDir
+Copy-Item -LiteralPath (Join-Path $repoRoot 'packaging\languages\LICENSE.txt') -Destination (Join-Path $appDir 'Inno-Chinese-Translation-LICENSE.txt')
 foreach ($required in @('tools\ffmpeg.exe', 'FFmpeg-GPL-3.0.txt', 'FFmpeg-SOURCE.txt')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $publishDir $required) -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $appDir $required) -PathType Leaf)) {
         throw "Publish output missing $required."
     }
 }
-if (@(Get-ChildItem -LiteralPath $publishDir -Recurse -File -Filter 'ffmpeg*.exe').Count -ne 1) {
+if (@(Get-ChildItem -LiteralPath $appDir -Recurse -File -Filter 'ffmpeg*.exe').Count -ne 1) {
     throw 'Expected a single standalone FFmpeg executable.'
+}
+
+# Keep the public entry point stable while WinUI resolves its dependencies beside the real EXE.
+$entrySource = Join-Path $runRoot 'EntryPoint.cs'
+$template = Get-Content -LiteralPath (Join-Path $repoRoot 'packaging\EntryPoint.cs.in') -Raw -Encoding UTF8
+[IO.File]::WriteAllText($entrySource, $template.Replace('__VERSION__', $version), [Text.Encoding]::UTF8)
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$entry = Join-Path $publishDir "$assemblyName.exe"
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/out:$entry" `
+    "/win32icon:$repoRoot\Assets\Icons\SteamCN-GameLauncher.ico" /reference:System.Windows.Forms.dll $entrySource
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+    throw 'Failed to build the installation entry point.'
 }
 
 # === Kachina 更新器与在线更新包 =========================================
@@ -119,7 +132,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kachinaUpdater)) {
 $kachinaMetadata = Join-Path $runRoot 'kachina.metadata.json'
 $kachinaHashed = Join-Path $runRoot 'kachina-hashed'
 $kachinaGenArgs = @(
-    'gen', '-j', '6',
+    'gen', '-j', '2',
     '-i', $publishDir,
     '-m', $kachinaMetadata,
     '-o', $kachinaHashed,

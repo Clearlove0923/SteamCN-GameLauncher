@@ -13,7 +13,7 @@ public sealed record ManifestWriteResult(bool Changed, string? BackupPath, int R
 public sealed class ManifestFileService
 {
     // 备份放在安装目录的独立子目录中，便于安装包统一授予写权限和用户手动恢复。
-    public static string DefaultBackupRoot => Path.Combine(AppContext.BaseDirectory, "backups");
+    public static string DefaultBackupRoot => Path.Combine(InstallationPaths.Root, "backups");
 
     private readonly string _backupRoot;
     private readonly ManifestBackupOptions _options;

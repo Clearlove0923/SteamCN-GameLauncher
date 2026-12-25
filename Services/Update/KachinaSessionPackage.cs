@@ -48,7 +48,7 @@ internal static class KachinaSessionPackage
 
         // 临时 EXE 不在安装目录；绝对默认路径让 Kachina 正确识别为现有安装，
         // 不修改 Inno Setup 的卸载注册表，也不把临时目录误当成安装目录。
-        config["programFilesPath"] = Path.GetFullPath(installDirectory ?? AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        config["programFilesPath"] = Path.GetFullPath(installDirectory ?? InstallationPaths.Root).TrimEnd(Path.DirectorySeparatorChar);
         config["title"] = AppInfo.AppName;
         config["description"] = update is null
             ? "暂时无法读取版本说明。请选择来源后点击更新重试；关闭此窗口不会影响应用。"

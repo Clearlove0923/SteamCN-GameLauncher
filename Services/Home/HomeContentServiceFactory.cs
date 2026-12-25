@@ -6,8 +6,8 @@ namespace SteamCNGameLauncher.Services.Home;
 public sealed class HomeContentServiceFactory
 {
     public static HomeContentServiceFactory Instance { get; } = new();
-    public static string PreferredCacheRoot { get; } = Path.Combine(AppContext.BaseDirectory, "HomeCache");
-    public static string PreferredStateRoot { get; } = Path.Combine(AppContext.BaseDirectory, "HomeState");
+    public static string PreferredCacheRoot { get; } = Path.Combine(InstallationPaths.Root, "HomeCache");
+    public static string PreferredStateRoot { get; } = Path.Combine(InstallationPaths.Root, "HomeState");
     public static string CacheRoot { get; } = ResolveWritableCacheRoot();
     public static string StateRoot { get; } = ResolveWritableStateRoot();
     public static HomeVideoVariantSelector VideoSelector { get; } = new(CacheRoot);

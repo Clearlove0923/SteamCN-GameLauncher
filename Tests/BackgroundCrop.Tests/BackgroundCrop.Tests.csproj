@@ -9,7 +9,7 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Services/BackgroundCropRenderer.cs" Link="BackgroundCropRenderer.cs"/>
+    <Compile Include="../../Services/Appearance/BackgroundCropRenderer.cs" Link="BackgroundCropRenderer.cs"/>
     <Compile Include="../../Models/LauncherDimensions.cs" Link="LauncherDimensions.cs"/>
   </ItemGroup>
 </Project>

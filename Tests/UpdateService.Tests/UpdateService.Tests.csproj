@@ -9,14 +9,17 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../packaging/legacy-3.3.2.sha256" LogicalName="legacy-3.3.2.sha256" />
+    <Compile Include="../../Services/Installation/LegacyLayout.cs" Link="Services/Installation/LegacyLayout.cs" />
+    <Compile Include="../../Services/Installation/InstallationPaths.cs" Link="Services/Installation/InstallationPaths.cs" />
     <Compile Include="../../AppInfo.cs" Link="AppInfo.cs" />
     <Compile Include="../../Models/LauncherUpdateInfo.cs" Link="Models/LauncherUpdateInfo.cs" />
     <Compile Include="../../Services/Update/FFmpegUpdateService.cs" Link="Services/Update/FFmpegUpdateService.cs" />
     <Compile Include="../../Services/Update/CnbReleasePageParser.cs" Link="Services/Update/CnbReleasePageParser.cs" />
     <Compile Include="../../Services/Update/KachinaSessionPackage.cs" Link="Services/Update/KachinaSessionPackage.cs" />
     <Compile Include="../../Models/GitHubReleaseInfo.cs" Link="Models/GitHubReleaseInfo.cs" />
-    <Compile Include="../../Services/GitHubReleaseSelector.cs" Link="Services/GitHubReleaseSelector.cs" />
-    <Compile Include="../../Services/ReleaseVersionComparer.cs" Link="Services/ReleaseVersionComparer.cs" />
+    <Compile Include="../../Services/Update/GitHubReleaseSelector.cs" Link="Services/Update/GitHubReleaseSelector.cs" />
+    <Compile Include="../../Services/Update/ReleaseVersionComparer.cs" Link="Services/Update/ReleaseVersionComparer.cs" />
     <Compile Include="../../Services/Update/UpdateSourcePolicy.cs" Link="Services/Update/UpdateSourcePolicy.cs" />
     <Compile Include="../../Models/UpdateSourceIds.cs" Link="Models/UpdateSourceIds.cs" />
   </ItemGroup>

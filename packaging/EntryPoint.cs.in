@@ -1,0 +1,43 @@
+// Compiled separately with the Windows .NET Framework compiler.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Steam国服游戏启动器")]
+[assembly: AssemblyProduct("Steam国服游戏启动器")]
+[assembly: AssemblyCompany("Violet0923")]
+[assembly: AssemblyVersion("__VERSION__.0")]
+
+internal static class EntryPoint
+{
+    [STAThread]
+    private static int Main()
+    {
+        var directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app");
+        var executable = Path.Combine(directory, "SteamCN-GameLauncher.exe");
+        // Preserve quoting, empty arguments and trailing backslashes verbatim.
+        var command = Environment.CommandLine;
+        var quoted = false;
+        int index = 0;
+        for (; index < command.Length; index++)
+        {
+            if (command[index] == '"') quoted = !quoted;
+            if (!quoted && (command[index] == ' ' || command[index] == '\t')) break;
+        }
+        try
+        {
+            using (Process.Start(new ProcessStartInfo(executable, command.Substring(index)) {
+                UseShellExecute = false, WorkingDirectory = directory
+            })) { }
+            return 0;
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show("无法启动程序，请检查安装是否完整。\n" + executable + "\n" + error.Message,
+                "Steam国服游戏启动器", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+}

@@ -4,7 +4,7 @@
 
 ## Debug 实现与验证
 
-1. 已实现 [窗口策略](../Services/Windowing/LauncherWindowPolicy.cs)、[主窗口适配](../MainWindow.Sizing.cs)、[首页布局计算](../Services/Windowing/HomeLayoutMetrics.cs) 和外观页五档全局设置。默认选择 100%，不开放自由拉伸。系统变化通过窗口消息、AppWindow 和 XamlRoot 事件处理，未额外创建 DisplayAreaWatcher。
+1. 已实现 [窗口策略](../Services/Windowing/LauncherWindowPolicy.cs)、[主窗口适配](../Views/Windows/MainWindow.Sizing.cs)、[首页布局计算](../Services/Windowing/HomeLayoutMetrics.cs) 和外观页五档全局设置。默认选择 100%，不开放自由拉伸。系统变化通过窗口消息、AppWindow 和 XamlRoot 事件处理，未额外创建 DisplayAreaWatcher。
 2. 为保留现有 4K 效果，默认 1920 × 1080 外窗沿用原有首页像素尺寸和 DPI 换算。小窗口按空间切换紧凑布局，可用宽不足 720 DIP 或高不足 360 DIP 时用资讯按钮展开原控件。极小尺寸仍使用单行启动栏。未修改播放器、合成画布或视频缓存。
 3. [自动化测试](../Tests/LauncherWindowPolicy.Tests/Program.cs) 包含 924 组窗口和 4620 组布局检查。独立配置下使用本地缓存动画，在 3840 × 2160、150% 缩放的同一显示器上将窗口宽度依次调整为 1920、1280、960、768、1920，齿轮中心均命中，播放槽位与请求号不变，视频帧时间持续前进。已验证导航到设置、外观、截图和游戏配置页。不同物理显示器间拖动、拔屏和长时间循环仍需实机复测。
 
@@ -21,14 +21,14 @@
 | 文件 | 当前行为 | 计划改动 |
 |---|---|---|
 | [Models/LauncherDimensions.cs](../Models/LauncherDimensions.cs) | 窗口与裁切共用 1920 × 1080 | 第一期保留常量供裁切使用，注释明确其为设计尺寸。窗口不再直接读取这两个值作为实际尺寸 |
-| [MainWindow.xaml.cs](../MainWindow.xaml.cs) | 构造时调用 ConfigureFixedWindow，直接 Resize，锁定拉伸和最大化 | 更名 ConfigureLauncherWindow，保留图标、托盘、关闭和标题栏逻辑，引入首次定位和订阅 |
+| [MainWindow.xaml.cs](../Views/Windows/MainWindow.xaml.cs) | 构造时调用 ConfigureFixedWindow，直接 Resize，锁定拉伸和最大化 | 更名 ConfigureLauncherWindow，保留图标、托盘、关闭和标题栏逻辑，引入首次定位和订阅 |
 | 新增 Services/Windowing/LauncherWindowPolicy.cs | 无 | 只做整数运算，不依赖 WinUI、显示器或进程全局状态 |
 | 新增 MainWindow.Sizing.cs | 无 | 读取本窗口所在屏幕，合并事件，执行定位，退出清理 |
-| [MainWindow.Tray.cs](../MainWindow.Tray.cs) | Restore → Show → Activate → ResumeHomeMediaFromTray | 恢复时重新检查工作区，保留原有媒体恢复次序 |
-| [MainWindow.xaml](../MainWindow.xaml) | 背景在底层，设置在 FooterMenuItems，游戏列表横排 | 保留背景层，确保导航、浮层、标题按钮可点 |
+| [MainWindow.Tray.cs](../Views/Windows/MainWindow.Tray.cs) | Restore → Show → Activate → ResumeHomeMediaFromTray | 恢复时重新检查工作区，保留原有媒体恢复次序 |
+| [MainWindow.xaml](../Views/Windows/MainWindow.xaml) | 背景在底层，设置在 FooterMenuItems，游戏列表横排 | 保留背景层，确保导航、浮层、标题按钮可点 |
 | [LauncherHomePage.xaml.cs](../Views/Pages/LauncherHomePage.xaml.cs) 与 [XAML](../Views/Pages/LauncherHomePage.xaml) | 按截图像素除以 DPI 设置外框，再缩放按钮内容 | 改为依据实际空间布局，去掉重复变换，增加紧凑模式 |
 | [HomeBannerAndNews.xaml](../Views/Controls/HomeBannerAndNews.xaml) | 已有 Viewbox 包裹设计画布 | 常规模式保留，紧凑模式支持可读字号的资讯视图 |
-| [HomeVideoFrameRenderer.cs](../Services/Home/HomeVideoFrameRenderer.cs) 与 [MainWindow.Appearance.cs](../MainWindow.Appearance.cs) | 固定合成画布、双槽混合、循环帧过渡 | 仅作回归检查，不从尺寸事件调用媒体逻辑 |
+| [HomeVideoFrameRenderer.cs](../Services/Home/HomeVideoFrameRenderer.cs) 与 [MainWindow.Appearance.cs](../Views/Windows/MainWindow.Appearance.cs) | 固定合成画布、双槽混合、循环帧过渡 | 仅作回归检查，不从尺寸事件调用媒体逻辑 |
 
 ## 3. 尺寸计算与优先级
 
@@ -187,7 +187,7 @@ bool compact = requiredW > ActualWidth ||
 2. 当前游戏浮层 MaxWidth=1600 且横排。按根宽减侧栏和留白设置上限，内部横向滚动，添加游戏按钮放在滚动区外。若导航高度不足以同时容纳菜单与页脚，主菜单滚动，固定保留设置入口。实测 NavigationView 默认模板仍裁切时，将设置移到独立底行并复用 NavigateToSettings 的选择与未保存检查，避免出现两个设置入口。
 3. SettingsPage、AppearanceSettingsPage、CustomManifestPage、WutheringWavesPage 已有 ScrollViewer，优先调整横向表单。用页面 SizeChanged 切换 Grid 行列，窄于 680 DIP 时标题和输入框上下排，清理会撑宽父级的 MinWidth。避免嵌套整页滚动。
 4. ScreenshotGalleryPage 的日期、游戏和排序控件当前宽度分别为 170、至少 220、150。窄屏拆成多行，保留 GridView 自身滚动和虚拟化。检查 SettingsPage.xaml.cs 和 WutheringWavesPage.xaml.cs 的 520 DIP 对话框最小宽度，限制为根可用宽减留白，内容过高时正文滚动，底部操作不滚出窗口。
-5. 背景裁切对话框只调整预览框上限。Services/BackgroundCropRenderer.cs 与 Tests/BackgroundCrop.Tests 的输出仍为 1920 × 1080。检查裁切预览指针坐标与存储坐标一致。
+5. 背景裁切对话框只调整预览框上限。Services/Appearance/BackgroundCropRenderer.cs 与 Tests/BackgroundCrop.Tests 的输出仍为 1920 × 1080。检查裁切预览指针坐标与存储坐标一致。
 
 ## 7. 动画播放保护
 

@@ -50,7 +50,7 @@
 
 ### 1. 主窗口和侧边栏
 
-当前导航栏完全写死在 [MainWindow.xaml](MainWindow.xaml)，跳转逻辑也使用固定的字符串 `Tag`，位于 [MainWindow.xaml.cs](MainWindow.xaml.cs)。
+当前导航栏完全写死在 [MainWindow.xaml](../Views/Windows/MainWindow.xaml)，跳转逻辑也使用固定的字符串 `Tag`，位于 [MainWindow.xaml.cs](../Views/Windows/MainWindow.xaml.cs)。
 
 需要重构为：
 
@@ -66,7 +66,7 @@
 
 ### 2. 自定义页面参数化
 
-当前 [CustomManifestPage.xaml.cs](Views/Pages/CustomManifestPage.xaml.cs) 在加载时读取全部预设，然后通过下拉框切换。
+当前 [CustomManifestPage.xaml.cs](../Views/Pages/CustomManifestPage.xaml.cs) 在加载时读取全部预设，然后通过下拉框切换。
 
 需要改成：
 
@@ -78,7 +78,7 @@ ContentFrame.Navigate(
 
 页面在 `OnNavigatedTo` 中根据 ID 加载唯一配置。这样多个侧边栏项目可以复用同一个 `CustomManifestPage` 类型，但显示不同数据，不需要为每个游戏创建一套新的 XAML 文件。
 
-[CustomManifestPage.xaml](Views/Pages/CustomManifestPage.xaml) 中现有的以下区域需要移除或替换：
+[CustomManifestPage.xaml](../Views/Pages/CustomManifestPage.xaml) 中现有的以下区域需要移除或替换：
 
 - 预设下拉框
 - 新建
@@ -106,7 +106,7 @@ ContentFrame.Navigate(
 
 ### 3. 配置模型
 
-现有模型在 [AppSettings.cs](Models/AppSettings.cs)。
+现有模型在 [AppSettings.cs](../Models/AppSettings.cs)。
 
 建议为 `CustomManifestPreset` 增加：
 
@@ -131,12 +131,12 @@ public string CurrentCustomManifestId { get; set; } = "";
 
 ### 4. 集中式配置服务
 
-目前 [SettingsService.cs](Services/SettingsService.cs) 只负责整体读写 JSON，自定义页面内部直接操作完整列表。
+目前 [SettingsService.cs](../Services/SettingsService.cs) 只负责整体读写 JSON，自定义页面内部直接操作完整列表。
 
 建议新增类似：
 
 ```text
-Services/CustomManifestService.cs
+Services/Manifest/CustomManifestService.cs
 ```
 
 职责包括：
