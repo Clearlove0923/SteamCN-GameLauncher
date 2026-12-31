@@ -161,7 +161,11 @@ public sealed class UpdateService
     /// </summary>
     private static async Task<GitHubReleaseInfo> GetLatestCnbReleaseAsync(bool includePrerelease)
     {
-        var html = await FetchStringAsync(CnbReleasesPageUrl, "text/html").ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await CnbRequestGate.Shared.GetAsync(_httpClient, CnbReleasesPageUrl,
+            timeout.Token, "text/html").ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var html = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
         return CnbReleasePageParser.Parse(html, includePrerelease);
     }
 

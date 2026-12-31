@@ -52,12 +52,20 @@ public sealed class KachinaUpdateService
                 return "更新程序不存在，请从发布页重新下载安装。";
             }
 
+            if (normalizedSource == UpdateSourceIds.Cnb && CnbRequestGate.Shared.Notice is { } notice)
+                return notice;
+
             if (update is null)
             {
                 try
                 {
                     update = await UpdateService.Instance.GetLatestUpdateAsync(normalizedSource,
                         new SettingsService().Load().BetaChannel);
+                }
+                catch (HttpRequestException ex) when (normalizedSource == UpdateSourceIds.Cnb &&
+                    ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                {
+                    return ex.Message;
                 }
                 catch (Exception ex)
                 {
@@ -71,9 +79,10 @@ public sealed class KachinaUpdateService
                 if (update is null)
                     return "无法确定要下载的 CNB 版本，请重新检查更新。";
                 LogService.Instance.AddLog(
-                    $"[更新] 开始从 CNB 顺序下载完整更新包：{update.Version}");
+                    $"[更新] 检查 CNB 差分包：{update.Version}");
                 sessionPath = await KachinaFullPackageDownloader.DownloadAsync(
-                    update, progress, cancellationToken).ConfigureAwait(false);
+                    update, progress, cancellationToken,
+                    message => LogService.Instance.AddLog($"[更新] {message}")).ConfigureAwait(false);
                 LogService.Instance.AddLog(
                     $"[更新] CNB 完整更新包 SHA-256 校验通过：{update.Version}");
             }
@@ -82,6 +91,7 @@ public sealed class KachinaUpdateService
                 sessionPath = await KachinaSessionPackage.CreateAsync(updaterPath, update)
                     .ConfigureAwait(false);
             }
+            cancellationToken.ThrowIfCancellationRequested();
             var startInfo = new ProcessStartInfo
             {
                 FileName = sessionPath,
@@ -108,9 +118,9 @@ public sealed class KachinaUpdateService
         }
         catch (Exception ex)
         {
-            if (ex is OperationCanceledException)
+            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
-                LogService.Instance.AddLog("[更新] 已取消下载 CNB 完整更新包。");
+                LogService.Instance.AddLog("[更新] 已取消更新。");
                 return "已取消更新。";
             }
             LogService.Instance.AddLog(

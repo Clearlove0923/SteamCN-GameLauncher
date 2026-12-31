@@ -8,7 +8,10 @@ internal record ResourceCheck(string Message, PatchSource? Update = null, PatchS
 {
     public bool NeedsClient => Update != null;
 }
-internal record PatchSource(SupportedGameRegistry.Match Match, string Current, string Version, bool IsUpdate = false);
+internal record PatchSource(SupportedGameRegistry.Match Match, string Current, string Version, bool IsUpdate = false)
+{
+    public string GameName => Match.GameId == "zenless-zone-zero" ? "绝区零" : "原神";
+}
 
 internal interface IResourceService
 {
@@ -21,13 +24,18 @@ internal interface IResourceService
 internal sealed class GenshinResourceService : IResourceService
 {
     public bool Supports(SupportedGameRegistry.Match? match, string exe) =>
-        match?.GameId == "genshin-impact" && Path.IsPathFullyQualified(exe)
-        && Path.GetFileName(exe).Equals("YuanShen.exe", StringComparison.OrdinalIgnoreCase);
+        match?.ProviderId == "mihoyo" && Path.IsPathFullyQualified(exe)
+        && Path.GetFileName(exe).Equals(match.GameId switch
+        {
+            "genshin-impact" => "YuanShen.exe",
+            "zenless-zone-zero" => "ZenlessZoneZero.exe",
+            _ => null
+        }, StringComparison.OrdinalIgnoreCase);
 
     internal static Version ReadLocal(string exe, SupportedGameRegistry.Match match)
     {
         if (!File.Exists(exe) || !new GenshinResourceService().Supports(match, exe))
-            throw new InvalidDataException("未找到国服原神本体。");
+            throw new InvalidDataException("未找到国服游戏本体。");
         var ini = File.ReadLines(Path.Combine(Path.GetDirectoryName(exe)!, "config.ini"))
             .Select(line => line.Split('=', 2, StringSplitOptions.TrimEntries))
             .Where(pair => pair.Length == 2 && pair[0] is "game_version" or "channel" or "sub_channel")

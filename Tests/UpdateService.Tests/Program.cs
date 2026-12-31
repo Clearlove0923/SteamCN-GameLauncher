@@ -250,6 +250,9 @@ finally
     mediaTest.Delete();
 }
 
+await DeltaTests.RunAsync(Check);
+if (args is ["--delta-release", var previousRoot, var releaseRoot])
+    await DeltaTests.VerifyReleaseAsync(Check, previousRoot, releaseRoot);
 Console.WriteLine($"All {checks} checks passed.");
 
 static void WriteTlv(Stream stream, string name, byte[] content)

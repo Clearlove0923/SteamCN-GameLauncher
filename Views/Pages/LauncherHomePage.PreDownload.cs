@@ -28,7 +28,7 @@ public sealed partial class LauncherHomePage
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "正在核对本地文件和官方清单…" };
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = $"原神国服{action}（实验性）",
+            XamlRoot = XamlRoot, Title = $"{source.GameName}国服{action}（实验性）",
             PrimaryButtonText = update ? "下载并安装" : "开始预下载",
             IsPrimaryButtonEnabled = false, CloseButtonText = "取消", Content = new StackPanel { Spacing = 12, Children = { status, bar } }
         };
@@ -52,6 +52,8 @@ public sealed partial class LauncherHomePage
                     ? $"{source.Current} → {source.Version}\n还需下载 {plan.Bytes / 1048576d:F2} MiB，预计额外占用 {(plan.Bytes + install.Space) / 1073741824d:F2} GiB。\n将复用已校验的预下载文件，修复损坏的文件可能需要额外下载。请退出游戏和官方启动器，替换文件时请勿关机。"
                     : ready ? "缓存已就绪，版本开放后可在此安装。" :
                     $"预下载 {source.Version}，共 {plan.Files.Count} 个文件，下载量 {plan.Bytes / 1048576d:F2} MiB。仅缓存差分文件，请勿同时运行官方更新。";
+                if (plan.Install?.IsZenless == true)
+                    status.Text += "\n将校验全部章节和已安装语音，可能恢复已清理的剧情资源。";
                 dialog.IsPrimaryButtonEnabled = !ready && !cancellation.IsCancellationRequested;
                 if (ready) dialog.PrimaryButtonText = "";
             }

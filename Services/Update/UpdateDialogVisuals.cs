@@ -70,7 +70,7 @@ internal static class UpdateDialogVisuals
     {
         var status = new TextBlock
         {
-            Text = "正在连接 CNB，准备下载完整更新包……",
+            Text = "正在连接 CNB，检查可用的差分包……",
             TextWrapping = TextWrapping.Wrap
         };
         var progressBar = new ProgressBar

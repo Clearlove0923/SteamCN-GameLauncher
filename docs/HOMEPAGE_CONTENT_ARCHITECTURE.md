@@ -248,13 +248,15 @@ SteamCN 内置适配游戏统一使用中国大陆来源。EXE 别名、安装�
 - 随运行时分发的 FFmpeg 构建启用了 GPL 组件（含 libx264）。分发安装包时需保留 FFmpeg 的许可与对应源码获取信息；上游说明见 [FFmpeg legal](https://ffmpeg.org/legal.html) 和 [Gyan 构建](https://www.gyan.dev/ffmpeg/builds/)。
 - 并发的相同请求只允许一个真实刷新；页面通过 `IHomeContentRefreshSource` 接收后台刷新和媒体落盘结果。
 
-## 原神国服本体更新与预下载
+## 原神与绝区零国服本体更新与预下载
 
 设置页的“游戏更新与预下载”总开关对应 GameUpdatesEnabled，默认开启，旧配置缺少该字段时也开启。关闭后返回首页即生效，跳过游戏版本请求，隐藏游戏更新菜单和预下载入口，主按钮按原启动方式启动。已校验的缓存保留。此开关不控制启动器自身的软件更新，也不改变游戏内的更新行为。
 
 Windows 国服正式渠道（zh-cn，YuanShen.exe，channel 与 sub_channel 都为 1）。2026-12-23 核对 [HoYoPlay 正式分支](https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches?launcher_id=jGHBHlcOq1&language=zh-cn) 和 Sophon getPatchBuild。接口为厂商内部接口，可能变化。测试样本见 python/tests/test_game_release.py 和 Tests/GameResource.Tests/Program.cs。
 
-POST /v1/game-release 使用 v1 首页 envelope，providerId 为 game-release。Python 按配置的 game ID 和 biz 选择唯一分支，按游戏合并请求并缓存成功结果 60 秒。content.updateInfo.version 表示正式 main.tag，新增的可空字符串 preDownloadVersion 仅表示高于正式版的 pre_download.tag。无预下载或字段异常时该字段为空。预下载不改变启动方式，只有本体低于正式版时主按钮才切换到“更新游戏”，用户可确认下载并安装（实验性），也可打开指定的官方启动器。原神自行处理进入游戏后的热更新，无需第三方调度配置。
+POST /v1/game-release 使用 v1 首页 envelope，providerId 为 game-release。Python 按配置的 game ID 和 biz 选择唯一分支，按游戏合并请求并缓存成功结果 60 秒。content.updateInfo.version 表示正式 main.tag，新增的可空字符串 preDownloadVersion 仅表示高于正式版的 pre_download.tag。无预下载或字段异常时该字段为空。预下载不改变启动方式，只有本体低于正式版时主按钮才切换到“更新游戏”，用户可确认下载并安装（实验性），也可打开指定的官方启动器。两款游戏均自行处理进入游戏后的热更新，无需第三方调度配置。
+
+2026-12-31 核对绝区零国服 ZenlessZoneZero.exe（zh-cn，channel 与 sub_channel 均为 1），官方分支 nap_cn / x6znKlJ0xK。3.3.0 → 3.4.0 使用独立 CDN 的 /pclauncher/ 目录。除 game 和已安装语音外，还要合并数字章节及对应语音子分组。跨分组迁移的文件以新目标为准。安装会补齐已清理的剧情资源，不触碰 ZenlessZoneZero_Data/Persistent。未开放预下载时仅检测正式版，清单不兼容时请用官方启动器。
 
 点击预下载后 C# 重新核对官方分支和 diff_tags，使用官方预下载分支参数请求 Sophon 差分清单。只处理配置中指定的官方 HTTPS CDN，限定清单大小，校验解压后的 MD5，按当前版本和已安装语音包筛选并去重。确认后并发下载，校验完成的文件放入游戏根目录 ldiff，保留已校验的完整文件供重试。任务内支持暂停及 Range 续传，取消时清理未完成的临时文件。不会修改 config.ini、已安装文件或 Persistent。无适用差分、清单异常或语音包无法识别时使用启动设置中的“打开官方启动器”。请勿同时运行两个更新任务。
 

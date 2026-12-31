@@ -9,6 +9,22 @@ from home_content.providers.hoyoplay_json import HoYoPlayJsonProvider
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_zenless_branch_isolated(self):
+        async def check():
+            options = get_game_source_by_id("zenless-zone-zero").provider_options
+            branches = [
+                {"game": {"id": "1Z8W5NHUQb", "biz": "hk4e_cn"}, "main": {"tag": "7.3.0"}},
+                {"game": {"id": "x6znKlJ0xK", "biz": "nap_cn"}, "main": {"tag": "3.4.0"},
+                 "pre_download": None},
+            ]
+            transport = httpx.MockTransport(lambda _: httpx.Response(
+                200, json={"retcode": 0, "data": {"game_branches": branches}}))
+            async with httpx.AsyncClient(transport=transport) as client:
+                info = await HoYoPlayJsonProvider(client).fetch_release(options)
+                self.assertEqual(info.version, "3.4.0")
+                self.assertIsNone(info.pre_download_version)
+        asyncio.run(check())
+
     def test_formal_branch_only(self):
         async def check():
             options = get_game_source_by_id("genshin-impact").provider_options

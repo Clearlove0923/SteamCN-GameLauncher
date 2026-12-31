@@ -92,7 +92,7 @@ internal sealed partial class GenshinPreDownloader(HttpClient client)
                 throw new IOException("语音包已变化，请重新检查。");
             using var taskLock = new FileStream(EnsureSafe(Path.GetDirectoryName(plan.Exe)!, ".steamcn-update.lock"),
                 FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
-            if (plan.Install != null) EnsureStopped();
+            if (plan.Install != null) EnsureStopped(plan.Exe);
             if (new DriveInfo(Path.GetPathRoot(plan.Root)!).AvailableFreeSpace < checked(plan.Bytes + (plan.Install?.Space ?? 0) + 67108864))
                 throw new IOException("游戏所在磁盘空间不足。");
             string staging = EnsureSafe(plan.Root, ".steamcn-" + Guid.NewGuid().ToString("N"));

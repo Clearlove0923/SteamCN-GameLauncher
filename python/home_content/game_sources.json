@@ -62,7 +62,14 @@
       "region": "cn",
       "launcher_id": "jGHBHlcOq1",
       "language": "zh-cn",
-      "gameBiz": "nap_cn"
+      "gameBiz": "nap_cn",
+      "updateBranchUrl": "https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGameBranches",
+      "updateGameId": "x6znKlJ0xK",
+      "sophonChunkUrl": "https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/getBuild",
+      "sophonPatchUrl": "https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/getPatchBuild",
+      "sophonCdn": "https://autopatchcn.juequling.com/pclauncher/",
+      "channel": "1",
+      "sub_channel": "1"
     }
   },
   {

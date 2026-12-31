@@ -118,7 +118,8 @@ internal sealed class GenshinDispatchService(HttpClient client)
         if (Field(build, "tag") != source.Version) throw new InvalidDataException("官方清单目标版本不一致。");
         if (install != null)
             install.ChunkUrl = new Uri(Option("sophonChunkUrl") + "?" + query);
-        return await ReadBuildAsync(build, source.Current, new Uri(Option("sophonCdn")), categories, progress, token, install);
+        return await ReadBuildAsync(build, source.Current, new Uri(Option("sophonCdn")), categories, progress, token, install,
+            splitChapters: source.Match.GameId == "zenless-zone-zero");
     }
 
     private static Uri Directory(JsonElement e, string kind, Uri cdn)
@@ -126,7 +127,7 @@ internal sealed class GenshinDispatchService(HttpClient client)
         var uri = new Uri(Field(e, "url_prefix").TrimEnd('/') + "/");
         if (uri.Scheme != "https" || uri.Host != cdn.Host || !uri.IsDefaultPort ||
             uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" ||
-            !uri.AbsolutePath.StartsWith("/client_app/sophon/" + kind + "/", StringComparison.Ordinal)
+            !uri.AbsolutePath.StartsWith((cdn.AbsolutePath == "/" ? "/client_app/sophon/" : cdn.AbsolutePath) + kind + "/", StringComparison.Ordinal)
             || e.GetProperty("encryption").GetInt32() != 0 ||
             (e.TryGetProperty("url_suffix", out var suffix) && !string.IsNullOrEmpty(suffix.GetString())))
             throw new InvalidDataException("不支持此资源地址，请使用官方启动器。");
@@ -163,33 +164,55 @@ internal sealed class GenshinDispatchService(HttpClient client)
     }
 
     internal async Task<Dictionary<string, PatchFile>> ReadBuildAsync(JsonElement build, string current, Uri cdn,
-        HashSet<string> categories, IProgress<PatchProgress> progress, CancellationToken token, InstallManifest? install = null)
+        HashSet<string> categories, IProgress<PatchProgress> progress, CancellationToken token, InstallManifest? install = null,
+        bool splitChapters = false)
     {
         var files = new Dictionary<string, PatchFile>(StringComparer.OrdinalIgnoreCase);
         int count = 0;
-        foreach (string category in categories)
+        var index = build.GetProperty("manifests").EnumerateArray()
+            .ToDictionary(x => Field(x, "matching_field"));
+        var selected = new HashSet<string>(categories);
+        if (splitChapters)
         {
-            progress.Report(new(install == null ? "核对预下载清单" : "核对正式更新清单", count++, categories.Count));
-            var item = build.GetProperty("manifests").EnumerateArray()
-                .Single(x => Field(x, "matching_field") == category);
-            var folder = Directory(item.GetProperty("diff_download"), "diffs", cdn);
-            var manifest = await ReadManifestAsync<DiffManifest>(item, cdn, token);
-            install?.Add(manifest, current, category);
-            bool found = false;
-            foreach (var delta in manifest.Files.SelectMany(x => x.Deltas).Where(x => x.Tag == current))
+            foreach (var field in index.Keys)
             {
-                token.ThrowIfCancellationRequested();
-                var file = delta.File;
-                if (file == null || file.Size <= 0 || !Regex.IsMatch(file.Id, @"^[0-9a-f]{16}_[0-9a-f]{32}\z")
-                    || file.Id[17..] != file.Md5)
-                    throw new InvalidDataException("差分文件标识异常。");
-                var patch = new PatchFile(new Uri(folder, file.Id), file.Id, file.Size, file.Md5);
-                if (files.TryGetValue(file.Id, out var old) && (old.Size != patch.Size || old.Md5 != patch.Md5))
-                    throw new InvalidDataException("差分文件信息冲突。");
-                files.TryAdd(file.Id, patch);
-                found = true;
+                if (Regex.IsMatch(field, @"^[0-9]+\z")) selected.Add(field);
+                else if (Regex.IsMatch(field, @"^(zh-cn|ja-jp|ko-kr|en-us)-[0-9]+\z"))
+                {
+                    if (categories.Contains(field[..5])) selected.Add(field);
+                }
+                else if (field is not ("game" or "zh-cn" or "ja-jp" or "ko-kr" or "en-us"))
+                    throw new InvalidDataException("无法识别资源分组，请使用官方启动器。");
             }
-            if (!found && install == null) throw new InvalidDataException("未找到适用的差分文件，请使用官方启动器。");
+        }
+        foreach (var batch in selected.Chunk(6))
+        {
+            if (batch.Any(key => !index.ContainsKey(key)))
+                throw new InvalidDataException("缺少游戏或已安装语音清单。");
+            var manifests = await Task.WhenAll(batch.Select(key =>
+                ReadManifestAsync<DiffManifest>(index[key], cdn, token)));
+            foreach (var (category, manifest) in batch.Zip(manifests))
+            {
+                progress.Report(new(install == null ? "核对预下载清单" : "核对正式更新清单", count++, selected.Count));
+                var item = index[category];
+                var folder = Directory(item.GetProperty("diff_download"), "diffs", cdn);
+                install?.Add(manifest, current, category);
+                bool found = false;
+                foreach (var delta in manifest.Files.SelectMany(x => x.Deltas).Where(x => x.Tag == current))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var file = delta.File;
+                    if (file == null || file.Size <= 0 || !Regex.IsMatch(file.Id, @"^[0-9a-f]{16}_[0-9a-f]{32}\z")
+                        || file.Id[17..] != file.Md5)
+                        throw new InvalidDataException("差分文件标识异常。");
+                    var patch = new PatchFile(new Uri(folder, file.Id), file.Id, file.Size, file.Md5);
+                    if (files.TryGetValue(file.Id, out var old) && (old.Size != patch.Size || old.Md5 != patch.Md5))
+                        throw new InvalidDataException("差分文件信息冲突。");
+                    files.TryAdd(file.Id, patch);
+                    found = true;
+                }
+                if (!found && install == null && categories.Contains(category)) throw new InvalidDataException("未找到适用的差分文件，请使用官方启动器。");
+            }
         }
         return files;
     }

@@ -2,7 +2,8 @@
 param(
     [string]$InnoCompiler,
     [string]$KachinaBuilder,
-    [string[]]$KachinaPreviousPublishDirectory = @()
+    [string[]]$KachinaPreviousPublishDirectory = @(),
+    [string[]]$DeltaPreviousPublishDirectory = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -152,12 +153,27 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kachinaMetadata)) {
     throw "Kachina metadata build failed: $LASTEXITCODE"
 }
 
+$deltaTools = Join-Path $runRoot 'delta-tools'
+$deltaBuilder = Join-Path $deltaTools 'DeltaBuilder.dll'
+& dotnet build (Join-Path $repoRoot 'scripts\DeltaBuilder\DeltaBuilder.csproj') -c Release -o $deltaTools
+if ($LASTEXITCODE -ne 0) { throw 'Delta builder compilation failed.' }
+foreach ($previous in $DeltaPreviousPublishDirectory) {
+    if (-not (Test-Path -LiteralPath (Join-Path $previous "app\$assemblyName.exe") -PathType Leaf)) {
+        throw "Missing delta baseline: $previous"
+    }
+}
+& dotnet $deltaBuilder prepare $runRoot @DeltaPreviousPublishDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Delta preparation failed.' }
+
 $kachinaInstaller = Join-Path $runRoot "SteamCN-GameLauncher.Update.$version.exe"
 & $KachinaBuilder pack -c $kachinaConfig -t $kachinaTheme -m $kachinaMetadata -d $kachinaHashed -o $kachinaInstaller `
     --icon (Join-Path $repoRoot 'Assets\Icons\SteamCN-GameLauncher.ico')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $kachinaInstaller)) {
     throw "Kachina online package build failed: $LASTEXITCODE"
 }
+
+& dotnet $deltaBuilder pack $runRoot
+if ($LASTEXITCODE -ne 0) { throw 'Delta generation or reconstruction failed.' }
 
 # === Inno Setup 通道（现有安装入口保持不变）===============================
 & $InnoCompiler "/DMyAppVersion=$version" "/DSourceDir=$publishDir" "/O$runRoot" $installerScript
@@ -169,10 +185,13 @@ $kachinaChecksum = (Get-FileHash -LiteralPath $kachinaInstaller -Algorithm SHA25
 $checksumLines = @(
     "$checksum  $([IO.Path]::GetFileName($installer))"
     "$kachinaChecksum  $([IO.Path]::GetFileName($kachinaInstaller))"
+    foreach ($patch in Get-ChildItem -LiteralPath $runRoot -File -Filter "$assemblyName.Patch.*-$version.zip") {
+        "$((Get-FileHash -LiteralPath $patch.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($patch.Name)"
+    }
 ) -join "`n"
 [IO.File]::WriteAllText((Join-Path $runRoot 'SHA256SUMS.txt'), "$checksumLines`n", [Text.UTF8Encoding]::new($false))
 Write-Output "Installer: $installer"
 Write-Output "SHA256: $checksum"
 Write-Output "Kachina package: $kachinaInstaller"
 Write-Output "Kachina SHA256: $kachinaChecksum"
-Write-Output 'Upload the identical Kachina package to the v<version> release on both CNB and GitHub.'
+Write-Output 'Upload SHA256SUMS.txt and every listed file (including Patch ZIPs) to the same tag on CNB and GitHub.'

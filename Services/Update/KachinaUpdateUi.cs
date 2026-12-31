@@ -4,7 +4,7 @@ using SteamCNGameLauncher.Models;
 
 namespace SteamCNGameLauncher.Services.Update;
 
-/// <summary>为 CNB 完整包下载提供可取消的原生进度窗口；其他来源仍使用 Kachina 自身界面。</summary>
+/// <summary>为 CNB 差分、合成及完整包回退提供可取消的进度窗口。</summary>
 public static class KachinaUpdateUi
 {
     public static async Task<string?> ShowAsync(
@@ -15,6 +15,9 @@ public static class KachinaUpdateUi
         var normalizedSource = UpdateSourcePolicy.Normalize(sourceId);
         if (normalizedSource != UpdateSourceIds.Cnb)
             return await KachinaUpdateService.Instance.ShowAsync(normalizedSource, update);
+
+        if (CnbRequestGate.Shared.Notice is { } notice)
+            return await ShowLimitAsync(xamlRoot, notice);
 
         var visuals = UpdateDialogVisuals.CreateDownloadProgressDialog(xamlRoot);
         var dialog = visuals.Dialog;
@@ -31,11 +34,12 @@ public static class KachinaUpdateUi
                 var percent = Math.Clamp(value.BytesReceived * 100d / value.TotalBytes.Value, 0, 100);
                 progressBar.IsIndeterminate = false;
                 progressBar.Value = percent;
-                status.Text = $"正在从 CNB 顺序下载完整更新包：{receivedMb:F1} / {totalMb:F1} MB（{percent:F0}%）";
+                status.Text = $"{value.Stage}：{receivedMb:F1} / {totalMb:F1} MB（{percent:F0}%）";
             }
             else
             {
-                status.Text = $"正在从 CNB 顺序下载完整更新包：{receivedMb:F1} MB";
+                progressBar.IsIndeterminate = true;
+                status.Text = value.BytesReceived == 0 ? value.Stage + "……" : $"{value.Stage}：{receivedMb:F1} MB";
             }
         });
 
@@ -53,6 +57,21 @@ public static class KachinaUpdateUi
         var error = await launchTask;
         dialog.Hide();
         await dialogTask;
+        if (error != null && CnbRequestGate.Shared.Notice is { } limited)
+            return await ShowLimitAsync(xamlRoot, limited);
         return error;
+    }
+
+    private static async Task<string?> ShowLimitAsync(XamlRoot root, string message)
+    {
+        await new ContentDialog
+        {
+            XamlRoot = root,
+            Title = "CNB 暂时限制了更新请求",
+            Content = message,
+            CloseButtonText = "知道了"
+        }.ShowAsync();
+        // 已提示切换来源，不再弹出前往同一 CNB 下载页的对话框。
+        return null;
     }
 }

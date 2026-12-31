@@ -10,7 +10,7 @@ using SteamCNGameLauncher.Services.Home;
 var root = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
 try
 {
-    var exe = Path.Combine(root.FullName, "YuanShen.exe");
+    var exe = Path.Combine(root.FullName, (args.Contains("--zzz") || args.FirstOrDefault() == "--simulate-330-340") ? "ZenlessZoneZero.exe" : "YuanShen.exe");
     if (!SupportedGameRegistry.TryMatch(exe, null, out var match)) throw new Exception("match");
     var progress = new Progress<PatchProgress>();
     if (args is ["--core-720-730"])
@@ -18,9 +18,10 @@ try
         await new GenshinCoreUpgrade().RunAsync(match);
         return;
     }
-    if (args is ["--simulate-720-730"] or ["--simulate-720-730", "--cached-index"])
+    if (args is ["--simulate-330-340"] or ["--simulate-330-340", "--rollback"]
+        or ["--simulate-720-730"] or ["--simulate-720-730", "--cached-index"])
     {
-        await GenshinSimulation.RunAsync(root, match, args.Length == 2);
+        await GenshinSimulation.RunAsync(root, match, args.Contains("--cached-index"), args.Contains("--rollback"));
         return;
     }
     if (args.Contains("--check-main"))
@@ -30,6 +31,18 @@ try
         var install = new InstallManifest();
         var blobs = await new GenshinDispatchService(live).ResolveAsync(source,
             ["game", "zh-cn"], progress, default, install);
+        if (args is [.., "--compare", var directory])
+        {
+            foreach (var file in new[] { "pkg_version", "Audio_Chinese_pkg_version" })
+            {
+                var rows = File.ReadLines(Path.Combine(directory, file)).Where(x => x.Length > 0)
+                    .Select(x => JsonSerializer.Deserialize<JsonElement>(x)).ToList();
+                var missing = rows.Where(row => !install.Targets.TryGetValue(row.GetProperty("remoteName").GetString()!, out var item)
+                    || item.File.Md5 != row.GetProperty("md5").GetString() || item.File.Size != row.GetProperty("fileSize").GetInt64()).ToList();
+                Console.WriteLine($"{file}: {rows.Count} entries, {missing.Count} mismatches");
+                if (missing.Count > 0) throw new Exception(missing.First().ToString());
+            }
+        }
         install.Validate(exe);
         var test = new PatchPlan(exe, source, [], 0, "game,zh-cn", install);
         if (args.Contains("--estimate"))
@@ -173,6 +186,31 @@ try
     await downloader.ExecuteAsync(patch, progress, default);
     if (File.ReadAllText(exe) != "abc" || !File.ReadAllText(ini).EndsWith("7.4.0")) throw new Exception("main download");
     Console.WriteLine("Main branch fresh download and corrupt cache replacement passed");
+
+    var zzz = Path.Join(root.FullName, "ZenlessZoneZero.exe");
+    if (!SupportedGameRegistry.TryMatch(zzz, null, out var nap) || !service.Supports(nap, zzz)
+        || service.Supports(match, zzz) || service.Supports(nap, exe)) throw new Exception("game isolation");
+    foreach (string bad in new[] { "YuanShen.exe", "YuanShen_Data/x", "ZenlessZoneZero_Data/Persistent/x",
+        "ZenlessZoneZero_Data/../x", "LauncherPlugins/x", "config.ini" })
+    {
+        try { InstallManifest.Resolve(root.FullName, bad, true); throw new Exception("unsafe ZZZ path"); }
+        catch (InvalidDataException) { }
+    }
+    File.WriteAllText(zzz, "old");
+    File.WriteAllText(ini, "channel=1\nsub_channel=1\ngame_version=7.3.0");
+    File.WriteAllText(pkg, "old");
+    server.Zenless = true;
+    server.Host = "autopatchcn.juequling.com";
+    var napUpdate = await service.CheckAsync(nap, zzz, new Release(new() { Version = "7.4.0" }), default);
+    var napPlan = await downloader.PrepareAsync(zzz, napUpdate.Update!, progress, default);
+    if (napPlan.Install is not { IsZenless: true } z || z.Targets.Count != 5 || z.Removed.Count != 0 ||
+        !z.Targets.ContainsKey(Fixture.Chapter) || !z.Targets.ContainsKey(Fixture.Voice))
+        throw new Exception("chapter selection or migration");
+    await downloader.ExecuteAsync(napPlan, progress, default);
+    if (File.ReadAllText(zzz) != "abc" || File.ReadAllText(Path.Join(root.FullName, Fixture.Chapter)) != "abc"
+        || File.ReadAllText(Path.Join(root.FullName, Fixture.Voice)) != "abc" || !File.ReadAllText(ini).EndsWith("7.4.0"))
+        throw new Exception("ZZZ installation");
+    Console.WriteLine("Zenless chapter migration, voice selection, isolation and installation passed");
 }
 finally { root.Delete(true); }
 
@@ -189,20 +227,32 @@ sealed class Fixture : HttpMessageHandler
     public const string Id = "1234567890abcdef_" + Hash;
     public string Host = "autopatchcn.yuanshen.com";
     public bool AllowDownload, Main, CorruptChunk, Corrupt, Partial, Resumed;
+    public bool Zenless;
+    public const string Chapter = "ZenlessZoneZero_Data/StreamingAssets/Blocks/194686635.blk";
+    public const string Voice = "ZenlessZoneZero_Data/StreamingAssets/Audio/Windows/Full/Cn/10100.pck";
     private HttpResponseMessage Formal(string path)
     {
         static HttpResponseMessage Json(object data) => new() { Content = JsonContent.Create(new { retcode = 0, data }) };
         if (path.EndsWith("getGameBranches"))
-            return Json(new { game_branches = new[] { new { game = new { id = "1Z8W5NHUQb", biz = "hk4e_cn" },
+            return Json(new { game_branches = new[] { new { game = Zenless
+                ? new { id = "x6znKlJ0xK", biz = "nap_cn" } : new { id = "1Z8W5NHUQb", biz = "hk4e_cn" },
                 main = new { tag = "7.4.0", diff_tags = new[] { "7.3.0" }, branch = "main", package_id = "fake", password = "fixture" } } } });
         using var compressor = new Compressor();
         var block = compressor.Wrap("abc"u8).ToArray();
         if (path.Contains("/chunks/")) return new() { Content = new ByteArrayContent(CorruptChunk ? [1] : block) };
         bool repair = path.EndsWith("getBuild") || path.Contains("manifest_repair");
         var files = new Dictionary<string, byte[]>();
-        var manifests = new[] { "game", "zh-cn" }.Select(category =>
+        string prefix = Zenless ? "pclauncher" : "client_app/sophon";
+        string[] categories = Zenless ? ["game", "zh-cn", "500001", "zh-cn-10100", "ja-jp-10100"] : ["game", "zh-cn"];
+        var manifests = categories.Select(category =>
         {
-            string name = category == "game" ? "YuanShen.exe" : "Audio_Chinese_pkg_version";
+            string name = category switch
+            {
+                "game" => Zenless ? "ZenlessZoneZero.exe" : "YuanShen.exe",
+                "500001" => Chapter,
+                "zh-cn-10100" => Voice,
+                _ => "Audio_Chinese_pkg_version"
+            };
             using var stream = new MemoryStream();
             if (repair)
                 Serializer.Serialize(stream, new ChunkManifest { Files = [new() { Path = "pkg_version", Size = 3, Md5 = Hash,
@@ -213,6 +263,9 @@ sealed class Fixture : HttpMessageHandler
                 var manifest = new DiffManifest { Files = [new() { Path = name, Size = 3, Md5 = Hash,
                     Deltas = [new() { Tag = "7.3.0", File = new() { Id = Id, Size = 3, Md5 = Hash, Length = 3 } }] }] };
                 if (category == "game") manifest.Files.Add(new() { Path = "pkg_version", Size = 3, Md5 = Hash });
+                if (Zenless && category == "game")
+                    manifest.Removals.Add(new() { Tag = "7.3.0", Collection = new()
+                        { Files = [new() { Path = Chapter, Size = 3, Md5 = Hash }] } });
                 Serializer.Serialize(stream, manifest);
             }
             byte[] raw = stream.ToArray();
@@ -221,9 +274,9 @@ sealed class Fixture : HttpMessageHandler
             return new { matching_field = category,
                 manifest = new { id, compressed_size = files[id].Length.ToString(), uncompressed_size = raw.Length.ToString(),
                     checksum = Convert.ToHexString(MD5.HashData(raw)) },
-                manifest_download = new { url_prefix = $"https://{Host}/client_app/sophon/manifests/a", encryption = 0 },
-                diff_download = new { url_prefix = $"https://{Host}/client_app/sophon/diffs/a", encryption = 0 },
-                chunk_download = new { url_prefix = $"https://{Host}/client_app/sophon/chunks/a", encryption = 0 } };
+                manifest_download = new { url_prefix = $"https://{Host}/{prefix}/manifests/a", encryption = 0 },
+                diff_download = new { url_prefix = $"https://{Host}/{prefix}/diffs/a", encryption = 0 },
+                chunk_download = new { url_prefix = $"https://{Host}/{prefix}/chunks/a", encryption = 0 } };
         }).ToArray();
         if (path.Contains("/manifests/")) return new() { Content = new ByteArrayContent(files[Path.GetFileName(path)]) };
         if (path.Contains("/diffs/")) return AllowDownload ? new() { Content = new StringContent("abc") }

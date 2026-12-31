@@ -12,7 +12,7 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <Nullable>enable</Nullable>
-    <Version>3.3.3</Version>
+    <Version>3.3.4</Version>
     <Product>Steam国服游戏启动器</Product>
     <AssemblyTitle>Steam国服游戏启动器</AssemblyTitle>
     <Description>在 Steam 库中添加和管理国服游戏的启动配置</Description>
@@ -24,6 +24,8 @@
   <ItemGroup>
     <EmbeddedResource Include="packaging/legacy-3.3.2.sha256" LogicalName="legacy-3.3.2.sha256" />
     <Compile Remove="Output\**" />
+    <Compile Remove="scripts\DeltaBuilder\**" />
+    <None Remove="scripts\DeltaBuilder\**" />
     <Compile Remove="Tests\**" />
     <Page Remove="Tests\**" />
     <ApplicationDefinition Remove="Tests\**" />
@@ -118,7 +120,7 @@
   <Target Name="CopyEmbeddedPython" AfterTargets="Build" DependsOnTargets="EnsureEmbeddedPython">
     <ItemGroup>
       <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*"
-                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*" />
+                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*;$(MSBuildProjectDirectory)\.build\python-runtime\**\__pycache__\**\*;$(MSBuildProjectDirectory)\.build\python-runtime\**\*.pdb" />
     </ItemGroup>
     <PropertyGroup>
       <_EmbeddedPythonOutDir>$(OutDir)</_EmbeddedPythonOutDir>
@@ -138,7 +140,7 @@
   <Target Name="CopyEmbeddedPythonToPublish" AfterTargets="Publish" DependsOnTargets="EnsureEmbeddedPython">
     <ItemGroup>
       <_EmbeddedPython Include="$(MSBuildProjectDirectory)\.build\python-runtime\**\*"
-                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*" />
+                       Exclude="$(MSBuildProjectDirectory)\.build\python-runtime\Lib\site-packages\imageio_ffmpeg*\**\*;$(MSBuildProjectDirectory)\.build\python-runtime\**\__pycache__\**\*;$(MSBuildProjectDirectory)\.build\python-runtime\**\*.pdb" />
     </ItemGroup>
     <PropertyGroup>
       <_EmbeddedPythonPublishDir Condition="'$(PublishDir)' != ''">$(PublishDir)</_EmbeddedPythonPublishDir>

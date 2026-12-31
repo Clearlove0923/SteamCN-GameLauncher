@@ -10,13 +10,13 @@ namespace SteamCNGameLauncher.Services.GameUpdate;
 
 internal sealed partial class GenshinPreDownloader
 {
-    private static void EnsureStopped()
+    private static void EnsureStopped(string exe)
     {
-        foreach (var name in new[] { "YuanShen", "HYP" })
+        foreach (var name in new[] { Path.GetFileNameWithoutExtension(exe), "HYP" })
         {
             var processes = Process.GetProcessesByName(name);
             foreach (var process in processes) process.Dispose();
-            if (processes.Length > 0) throw new IOException("请先退出原神和米哈游启动器（包括托盘），再进行安装。");
+            if (processes.Length > 0) throw new IOException("请先退出游戏和米哈游启动器（包括托盘），再进行安装。");
         }
     }
 
@@ -41,7 +41,7 @@ internal sealed partial class GenshinPreDownloader
         string updated = version.Replace(original, m => m.Groups[1].Value + plan.Source.Version);
         var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string blockList = EnsureSafe(root, "CutsceneBlockList.jsonl");
-        if (File.Exists(blockList))
+        if (!install.IsZenless && File.Exists(blockList))
         {
             foreach (var line in File.ReadLines(blockList).Where(x => !string.IsNullOrWhiteSpace(x)))
             {
@@ -54,7 +54,7 @@ internal sealed partial class GenshinPreDownloader
         var changes = new List<(string Name, string? Staged)>();
         var repairs = new Dictionary<string, (Uri Folder, Dictionary<string, ChunkManifest.Entry> Files)>();
         var dispatch = new GenshinDispatchService(client);
-        EnsureStopped();
+        EnsureStopped(plan.Exe);
         Directory.CreateDirectory(work);
         var locks = new List<FileStream>();
         var blobs = install.Targets.Values.Select(x => x.Delta).OfType<DiffManifest.Blob>().DistinctBy(x => x.Id).ToList();
@@ -76,7 +76,7 @@ internal sealed partial class GenshinPreDownloader
             {
                 token.ThrowIfCancellationRequested();
                 progress.Report(new("校验并合并游戏文件", ++done, install.Targets.Count));
-                string path = InstallManifest.Resolve(root, name);
+                string path = InstallManifest.Resolve(root, name, install.IsZenless);
                 if (skipped.Contains(name) || await MatchesAsync(path, item.File.Size, item.File.Md5, token)) continue;
                 string output = Path.Join(work, done + ".new");
                 if (!await TryPatchAsync(plan, item, output, token) ||
@@ -102,7 +102,7 @@ internal sealed partial class GenshinPreDownloader
             }
             foreach (var (name, old) in install.Removed)
             {
-                if (await MatchesAsync(InstallManifest.Resolve(root, name), old.Size, old.Md5, token))
+                if (await MatchesAsync(InstallManifest.Resolve(root, name, install.IsZenless), old.Size, old.Md5, token))
                     changes.Add((name, null));
             }
 
@@ -113,10 +113,10 @@ internal sealed partial class GenshinPreDownloader
                 Languages(plan.Exe, plan.Source) != plan.Languages)
                 throw new IOException("安装期间游戏配置已改变，请重新检查。");
             await File.WriteAllTextAsync(newIni, updated, new UTF8Encoding(bom), token);
-            EnsureStopped();
+            EnsureStopped(plan.Exe);
             token.ThrowIfCancellationRequested();
             progress.Report(new("正在替换文件，请勿退出", 0, changes.Count + 1));
-            Commit(root, work, changes, newIni);
+            Commit(root, work, changes, newIni, install.IsZenless);
             // Clean only blobs referenced by this main branch. Leave unrelated previews untouched.
             foreach (var file in locks) file.Dispose();
             locks.Clear();
@@ -144,7 +144,7 @@ internal sealed partial class GenshinPreDownloader
     {
         if (item.Delta is not { } delta) return false;
         var root = Path.GetDirectoryName(plan.Exe)!;
-        var source = delta.Original.Length == 0 ? null : InstallManifest.Resolve(root, delta.Original);
+        var source = delta.Original.Length == 0 ? null : InstallManifest.Resolve(root, delta.Original, plan.Install?.IsZenless == true);
         if (source != null && !await MatchesAsync(source, delta.OriginalSize, delta.OriginalMd5, token)) return false;
         bool copy = source == null && item.Mode is 0 or 1;
         string slice = copy ? output : output + ".diff";
@@ -210,7 +210,7 @@ internal sealed partial class GenshinPreDownloader
     }
 
     // The replacement phase is deliberately non-cancellable. Restore in reverse order on failure.
-    internal static void Commit(string root, string work, List<(string Name, string? Staged)> changes, string newIni)
+    internal static void Commit(string root, string work, List<(string Name, string? Staged)> changes, string newIni, bool zenless = false)
     {
         string pending = Path.Join(work, "pending");
         File.WriteAllLines(pending, changes.Select(x => x.Name).Append("config.ini"));
@@ -219,7 +219,7 @@ internal sealed partial class GenshinPreDownloader
         {
             foreach (var (name, staged) in changes.Append(("config.ini", newIni)))
             {
-                var path = name == "config.ini" ? EnsureSafe(root, name) : InstallManifest.Resolve(root, name);
+                var path = name == "config.ini" ? EnsureSafe(root, name) : InstallManifest.Resolve(root, name, zenless);
                 string backup = Path.Join(work, undo.Count + ".bak");
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 if (staged == null) File.Move(path, backup);
