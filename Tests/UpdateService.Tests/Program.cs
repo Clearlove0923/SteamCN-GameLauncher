@@ -250,7 +250,47 @@ finally
     mediaTest.Delete();
 }
 
+await VerifyHandoffAsync();
 await DeltaTests.RunAsync(Check);
+
+async Task VerifyHandoffAsync()
+{
+    int exits = 0;
+    void Exit() => exits++;
+    var github = new TaskCompletionSource<UpdateLaunchResult>();
+    var pending = UpdateHandoff.CompleteAsync(github.Task, Exit);
+    Check(exits == 0 && !pending.IsCompleted, "keep launcher running until updater starts");
+    github.SetResult(UpdateLaunchResult.Running);
+    Check(await pending == null && exits == 1, "GitHub handoff exits launcher once");
+
+    foreach (var result in new[] { UpdateLaunchResult.Failed("429"), UpdateLaunchResult.Failed("start failed"),
+        UpdateLaunchResult.Cancelled, UpdateLaunchResult.Running })
+    {
+        exits = 0;
+        using var cancellation = new CancellationTokenSource();
+        var dialog = new TaskCompletionSource();
+        bool hidden = false;
+        var handoff = UpdateHandoff.CompleteAsync(Task.FromResult(result), Exit,
+            dialog.Task, () => hidden = true, cancellation);
+        Check(hidden && exits == 0 && !handoff.IsCompleted, "wait for CNB dialog to close");
+        dialog.SetResult();
+        Check(await handoff == result.Error && exits == (result.Started ? 1 : 0) &&
+            !cancellation.IsCancellationRequested, $"CNB handoff {result}");
+    }
+
+    foreach (var result in new[] { UpdateLaunchResult.Cancelled, UpdateLaunchResult.Running })
+    {
+        exits = 0;
+        using var cancellation = new CancellationTokenSource();
+        var launch = new TaskCompletionSource<UpdateLaunchResult>();
+        var handoff = UpdateHandoff.CompleteAsync(launch.Task, Exit, Task.CompletedTask,
+            () => throw new Exception("dialog closed twice"), cancellation);
+        Check(cancellation.IsCancellationRequested && exits == 0, "dialog dismissal requests cancellation");
+        launch.SetResult(result);
+        await handoff;
+        Check(exits == (result.Started ? 1 : 0), "late cancellation respects actual process start");
+    }
+}
 if (args is ["--delta-release", var previousRoot, var releaseRoot])
     await DeltaTests.VerifyReleaseAsync(Check, previousRoot, releaseRoot);
 Console.WriteLine($"All {checks} checks passed.");

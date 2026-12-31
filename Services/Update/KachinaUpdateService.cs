@@ -22,7 +22,7 @@ public sealed class KachinaUpdateService
     private Process? _activeProcess;
     private readonly SemaphoreSlim _launchLock = new(1, 1);
 
-    public async Task<string?> ShowAsync(
+    internal async Task<UpdateLaunchResult> ShowAsync(
         string? sourceId,
         LauncherUpdateInfo? update = null,
         IProgress<UpdatePackageDownloadProgress>? progress = null,
@@ -41,7 +41,7 @@ public sealed class KachinaUpdateService
                     ShowWindow(_activeProcess.MainWindowHandle, 9);
                     SetForegroundWindow(_activeProcess.MainWindowHandle);
                 }
-                return null;
+                return UpdateLaunchResult.Running;
             }
             _activeProcess?.Dispose();
             _activeProcess = null;
@@ -49,11 +49,11 @@ public sealed class KachinaUpdateService
             var updaterPath = UpdaterPath;
             if (!File.Exists(updaterPath))
             {
-                return "更新程序不存在，请从发布页重新下载安装。";
+                return UpdateLaunchResult.Failed("更新程序不存在，请从发布页重新下载安装。");
             }
 
             if (normalizedSource == UpdateSourceIds.Cnb && CnbRequestGate.Shared.Notice is { } notice)
-                return notice;
+                return UpdateLaunchResult.Failed(notice);
 
             if (update is null)
             {
@@ -65,7 +65,7 @@ public sealed class KachinaUpdateService
                 catch (HttpRequestException ex) when (normalizedSource == UpdateSourceIds.Cnb &&
                     ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                 {
-                    return ex.Message;
+                    return UpdateLaunchResult.Failed(ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -77,7 +77,7 @@ public sealed class KachinaUpdateService
             if (normalizedSource == UpdateSourceIds.Cnb)
             {
                 if (update is null)
-                    return "无法确定要下载的 CNB 版本，请重新检查更新。";
+                    return UpdateLaunchResult.Failed("无法确定要下载的 CNB 版本，请重新检查更新。");
                 LogService.Instance.AddLog(
                     $"[更新] 检查 CNB 差分包：{update.Version}");
                 sessionPath = await KachinaFullPackageDownloader.DownloadAsync(
@@ -107,25 +107,25 @@ public sealed class KachinaUpdateService
             var process = Process.Start(startInfo);
             if (process is null)
             {
-                return "Windows 未能启动更新程序。";
+                return UpdateLaunchResult.Failed("Windows 未能启动更新程序。");
             }
             _activeProcess = process;
             _ = CleanupSessionAsync(process, sessionPath);
 
             LogService.Instance.AddLog(
                 $"[更新] 已启动 Kachina，来源：{UpdateSourcePolicy.GetDisplayName(normalizedSource)}");
-            return null;
+            return UpdateLaunchResult.Running;
         }
         catch (Exception ex)
         {
             if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
                 LogService.Instance.AddLog("[更新] 已取消更新。");
-                return "已取消更新。";
+                return UpdateLaunchResult.Cancelled;
             }
             LogService.Instance.AddLog(
                 $"[更新] Kachina 启动失败：{ex.GetType().Name}: {ex.Message}");
-            return ex.Message;
+            return UpdateLaunchResult.Failed(ex.Message);
         }
         finally
         {

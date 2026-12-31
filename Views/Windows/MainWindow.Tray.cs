@@ -62,7 +62,7 @@ public sealed partial class MainWindow
 
     private void ExitFromTray()
     {
-        // 只允许托盘“退出”设置退出标志；标题栏关闭则由窗口事件改为隐藏到托盘。
+        // 托盘退出和更新交接都要真正关闭窗口。
         if (!DispatcherQueue.HasThreadAccess)
         {
             DispatcherQueue.TryEnqueue(ExitFromTray);
@@ -75,18 +75,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>更新器已成功启动时执行真正退出，避免标题栏关闭逻辑缩到托盘。</summary>
-    public void ExitForUpdate()
-    {
-        if (!DispatcherQueue.HasThreadAccess)
-        {
-            DispatcherQueue.TryEnqueue(ExitForUpdate);
-            return;
-        }
-
-        if (_exitFromTray) return;
-        _exitFromTray = true;
-        Close();
-    }
+    public void ExitForUpdate() => ExitFromTray();
 
     private void DisposeTrayIcon()
     {

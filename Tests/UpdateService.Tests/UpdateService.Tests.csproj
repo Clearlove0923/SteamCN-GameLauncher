@@ -12,6 +12,7 @@
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <Compile Include="../../Services/Update/OfflineDelta.cs" Link="Services/Update/OfflineDelta.cs" />
     <Compile Include="../../Services/Update/CnbRequestGate.cs" Link="Services/Update/CnbRequestGate.cs" />
+    <Compile Include="../../Services/Update/UpdateHandoff.cs" Link="Services/Update/UpdateHandoff.cs" />
     <Compile Include="../../Services/Update/KachinaFullPackageDownloader.cs" Link="Services/Update/KachinaFullPackageDownloader.cs" />
     <EmbeddedResource Include="../../packaging/legacy-3.3.2.sha256" LogicalName="legacy-3.3.2.sha256" />
     <Compile Include="../../Services/Installation/LegacyLayout.cs" Link="Services/Installation/LegacyLayout.cs" />

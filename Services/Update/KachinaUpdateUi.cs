@@ -12,9 +12,11 @@ public static class KachinaUpdateUi
         string? sourceId,
         LauncherUpdateInfo? update = null)
     {
+        var window = (MainWindow)App.MainWindow;
         var normalizedSource = UpdateSourcePolicy.Normalize(sourceId);
         if (normalizedSource != UpdateSourceIds.Cnb)
-            return await KachinaUpdateService.Instance.ShowAsync(normalizedSource, update);
+            return await UpdateHandoff.CompleteAsync(
+                KachinaUpdateService.Instance.ShowAsync(normalizedSource, update), window.ExitForUpdate);
 
         if (CnbRequestGate.Shared.Notice is { } notice)
             return await ShowLimitAsync(xamlRoot, notice);
@@ -46,17 +48,8 @@ public static class KachinaUpdateUi
         var dialogTask = dialog.ShowAsync().AsTask();
         var launchTask = KachinaUpdateService.Instance.ShowAsync(
             normalizedSource, update, progress, cancellation.Token);
-        var completed = await Task.WhenAny(dialogTask, launchTask);
-        if (completed == dialogTask)
-        {
-            cancellation.Cancel();
-            await launchTask;
-            return null;
-        }
-
-        var error = await launchTask;
-        dialog.Hide();
-        await dialogTask;
+        var error = await UpdateHandoff.CompleteAsync(launchTask, window.ExitForUpdate,
+            dialogTask, dialog.Hide, cancellation);
         if (error != null && CnbRequestGate.Shared.Notice is { } limited)
             return await ShowLimitAsync(xamlRoot, limited);
         return error;

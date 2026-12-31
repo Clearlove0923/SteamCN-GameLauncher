@@ -51,7 +51,7 @@ internal static class KachinaSessionPackage
         config["programFilesPath"] = Path.GetFullPath(installDirectory ?? InstallationPaths.Root).TrimEnd(Path.DirectorySeparatorChar);
         config["title"] = AppInfo.AppName;
         config["description"] = update is null
-            ? "暂时无法读取版本说明。请选择来源后点击更新重试；关闭此窗口不会影响应用。"
+            ? "暂时无法读取版本说明。请选择来源后点击更新重试；如取消安装，请重新打开启动器。"
             : $"当前版本 {AppInfo.Version}  →  发布版本 {update.Version}\n\n{update.ReleaseNotes}";
         if (update is not null)
         {

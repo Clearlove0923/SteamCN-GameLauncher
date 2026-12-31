@@ -45,6 +45,7 @@
                         </ComboBox>
                         <Button x:Name="btnDownload"
                                 Content="立即更新"
+                                ToolTipService.ToolTip="更新程序启动后，启动器将自动退出，包括系统托盘。"
                                 Style="{StaticResource AccentButtonStyle}"
                                 HorizontalAlignment="Stretch"
                                 Click="BtnDownload_Click"/>

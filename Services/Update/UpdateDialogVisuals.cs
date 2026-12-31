@@ -26,7 +26,19 @@ internal static class UpdateDialogVisuals
         var dialog = new ContentDialog
         {
             Content = CreateTwoColumnContent(
-                $"发现新版本 {version}", notesScroller, 360, VerticalAlignment.Center),
+                $"发现新版本 {version}", new StackPanel
+                {
+                    Spacing = 12,
+                    Children =
+                    {
+                        notesScroller,
+                        new TextBlock
+                        {
+                            Text = "更新程序启动后，启动器将自动退出，包括系统托盘。",
+                            TextWrapping = TextWrapping.Wrap
+                        }
+                    }
+                }, 360, VerticalAlignment.Center),
             PrimaryButtonText = "立即更新",
             CloseButtonText = "稍后",
             DefaultButton = ContentDialogButton.Primary,

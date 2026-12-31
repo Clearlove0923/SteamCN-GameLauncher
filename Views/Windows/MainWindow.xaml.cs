@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
         InitializeTrayIcon();
         _appWindow.Closing += (_, args) =>
         {
-            // 标题栏关闭只隐藏窗口；托盘“退出”设置标志后才真正释放播放器与 Worker。
+            // 标题栏关闭只隐藏窗口；托盘退出或更新器启动后才真正释放播放器与 Worker。
             if (!_exitFromTray && _trayIcon is not null)
             {
                 args.Cancel = true;

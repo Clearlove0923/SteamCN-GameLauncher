@@ -426,7 +426,9 @@ public sealed partial class SettingsPage : Page
                 return;
             }
             txtCheckUpdateStatus.Text = $"发现新版本 {update.Version}";
-            await StartUpdaterOrOfferManualDownloadAsync(sourceId, update);
+            var prompt = UpdateDialogVisuals.CreateReleaseDialog(XamlRoot, update.Version, update.ReleaseNotes);
+            if (await prompt.ShowAsync() == ContentDialogResult.Primary)
+                await StartUpdaterOrOfferManualDownloadAsync(sourceId, update);
         }
         catch (Exception ex)
         {
